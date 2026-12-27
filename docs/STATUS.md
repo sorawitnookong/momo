@@ -5,26 +5,25 @@
 ## เสร็จแล้ว
 
 - ช่วง 1: เข้าด้วยรหัส, Vanilla, Java อัตโนมัติ, เปิด/ปิด/รีสตาร์ต, console, Momo ดับแล้วกลับมาคุมต่อได้, tray, `.exe`
-- repo: github.com/sorawitnookong/momo (private) commit ด้วยอีเมล noreply
+- ช่วง 2:
+  - Paper, Fabric, Forge, NeoForge (`catalog.py`, `installer.py`) และ mod/plugin (`mods.py`)
+  - RAM min/max ตอนสร้างและแก้ทีหลัง, กระดิ่ง (`notices.py`), บัญชี (`auth.py`), พื้นที่ดิสก์
+  - หน้าเว็บ: `houses.js` รูปบ้าน, `picker.js` ตัวเลือก, `corner.js` กระดิ่งกับบัญชี, `mods.js`, `motion.js` animation และปุ่ม loading
+  - optimistic UI: ปุ่มเปิด/ปิด/รีสตาร์ต (`guess` ใน `app.js`), สวิตช์และลบ mod, โปรไฟล์ ถ้าเซิร์ฟเวอร์ปฏิเสธจะเด้งกลับ
 
-## ช่วง 2 (กำลังทำ)
+ลองกับของจริงแล้ว (สร้าง เปิด พิมพ์ไทย ปิดแบบเซฟ): Fabric 1.21.1, NeoForge 1.21.1, Forge 1.20.1, Paper 1.21.1
+NeoForge กับ Forge เปิดโดยมี mod FerriteCore อยู่ด้วย ส่วน Fabric ยังไม่ได้ลองกับ mod และ Paper ยังไม่ได้ลองกับ plugin
 
-เขียนแล้ว เทสต์อัตโนมัติผ่าน:
-- Paper, Fabric, Forge, NeoForge (`catalog.py`, `installer.py`) และ mod/plugin (`mods.py`)
-- RAM min/max ตอนสร้างและแก้ทีหลัง
-- กระดิ่งแจ้งเตือน (`notices.py`), บัญชี Momo (`auth.py`), พื้นที่ดิสก์
-- หน้าเว็บ: เลือกบ้าน/บล็อกเวอร์ชัน/RAM (`houses.js`, `picker.js`), มุมขวาบน (`corner.js`), mod (`mods.js`), โลโก้กดกลับหน้าบ้าน
+## ยังไม่ได้ลอง
 
-ที่เจ้าของขอเพิ่ม 2026-12-27:
-- [ ] animation แบบ interactive และ micro-interaction ทั่วเว็บ
-- [ ] checkbox เป็นสวิตช์เปิด/ปิด, ปุ่มมีสถานะ loading, optimistic UI
-
-ยังต้องทำก่อนปิดช่วง 2:
-- [ ] ลองหน้าเว็บจริงที่ 1366 และ 390 พิกเซล
-- [ ] สร้างและเปิดเซิร์ฟจริงครบ 4 ชนิด: NeoForge 1.21.1, Forge 1.20.1, Paper, Fabric และโหลด mod จริง
-- [ ] build `.exe` ใหม่, อัปเดต README, commit, push
+- บน notebook จริง, เข้าเว็บจากเครื่องอื่นใน LAN, ผู้เล่นจริงเข้าเกม (รวมแจ้งเตือนเข้า/ออก)
 
 ## ช่วงถัดไป
 
 - ช่วง 3: ตั้งค่าเซิร์ฟ, whitelist, backup/กู้คืน (ยังไม่มี อย่าใช้กับแมพสำคัญ), ลบเซิร์ฟ
 - ช่วง 4: ลองบน notebook จริงกับเพื่อนผ่าน Radmin VPN
+
+## ข้อควรรู้
+
+- build ทับ `dist\Momo.exe` ไม่ได้ถ้าเปิดอยู่ ให้ปิดจากไอคอนข้างนาฬิกาก่อน
+- เทสต์ด้วย Playwright: ห้ามใช้ `time.sleep` ตอนรอคำตอบที่ปลอมด้วย `route` ให้ใช้ `page.wait_for_timeout`

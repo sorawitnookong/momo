@@ -1,6 +1,7 @@
 import * as corner from './corner.js';
 import { KINDS } from './houses.js';
 import * as modRoom from './mods.js';
+import { burstFrom, play, working } from './motion.js';
 import { drawKinds, drawVersions, gb, ramPicker } from './picker.js';
 import { drawChest, drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
 
@@ -11,6 +12,7 @@ let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell:
 let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
 const draft = { kind: 'neoforge', version: null };
 let newRam = null, editRam = null;
+const guesses = new Map();  // what a press should lead to, shown until the server says so itself
 
 async function call(method, path, body) {
   let r;
@@ -24,10 +26,24 @@ async function call(method, path, body) {
   throw new Error(typeof data.detail === 'string' ? data.detail : 'ข้อมูลที่กรอกยังไม่ถูก ลองเช็กอีกที');
 }
 
-function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; }
+function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
 const { load: loadMe } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
 const current = () => state.servers.find(s => s.id === selected);
+
+function guess(id, next) {
+  const from = state.servers.find(s => s.id === id)?.state;
+  guesses.set(id, { from, next, until: Date.now() + 5000 });
+  applyGuesses();
+  draw();
+}
+function applyGuesses() {
+  for (const [id, g] of guesses) {
+    const s = state.servers.find(x => x.id === id);
+    if (!s || Date.now() > g.until || (s.state !== g.from && s.state !== g.next)) guesses.delete(id);
+    else s.state = g.next;
+  }
+}
 
 // --- getting in
 
@@ -46,8 +62,8 @@ async function enter() {
   $('gate-form').onsubmit = async e => {
     e.preventDefault();
     $('gate-error').textContent = '';
-    try { await call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) }); $('password').value = ''; enter(); }
-    catch (err) { $('gate-error').textContent = err.message; }
+    try { await working($('gate-go'), () => call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) })); $('password').value = ''; enter(); }
+    catch (err) { $('gate-error').textContent = err.message; play($('gate-form'), 'nudge'); }
   };
   (setup ? $('owner') : $('password')).focus();
 }
@@ -58,7 +74,7 @@ function connect() {
   ws.onopen = () => { notice(''); shownLog = null; };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.type === 'state') { state = m; draw(); }
+    if (m.type === 'state') { state = m; applyGuesses(); draw(); }
     else if (m.id === selected) addLines(m.lines);
   };
   ws.onclose = () => { if (ws === socket && !$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
@@ -107,9 +123,9 @@ function actions(s) {
   if (s.state === 'failed') return [['dismiss', 'เอาออก', '']];
   if (s.state === 'offline' || s.state === 'crashed') return [['start', 'เปิดเซิร์ฟ', 'go']];
   if (s.state === 'online') return [['restart', 'รีสตาร์ต', ''], ['stop', 'ปิดเซิร์ฟ', 'halt']];
-  if (s.state === 'starting') return [['stop', 'ยกเลิกการเปิด', '']];
+  if (s.state === 'starting') return [['stop', 'ยกเลิก', ''], ['wait', 'กำลังเปิด', 'go']];
   if (s.state === 'stopping' && s.overdue) return [['kill', 'บังคับปิด', 'halt']];
-  return [];
+  return s.state === 'stopping' ? [['wait', 'กำลังเซฟ', 'halt']] : [];
 }
 
 function draw() {
@@ -125,7 +141,8 @@ function draw() {
   drawStack('cpu', 'CPU', host.cpu);
   drawStack('ram', 'RAM', host.ram);
   if (!chatter) drawMomo(...(making ? ['happy', `${KINDS[draft.kind].name}${draft.version ? ' ' + draft.version : ''} ดีไหม`] : mood(s, host)));
-  if (s && before[s.id] === 'starting' && s.state === 'online') pulse('hop', 800);
+  if (s && before[s.id] === 'starting' && s.state === 'online') { pulse('hop', 800); burstFrom($('momo')); }
+  if (s && before[s.id] && before[s.id] !== s.state) play($('tag'), 'pop');
   before = Object.fromEntries(servers.map(x => [x.id, x.state]));
 
   $('home').hidden = view !== 'home';
@@ -139,13 +156,14 @@ function draw() {
   $('tag').textContent = LABEL[s.state];
   $('tag').className = 'tag ' + s.state;
   $('meta').textContent = [`${KINDS[s.kind].name} ${s.version}`, s.java && `Java ${s.java}`, `port ${s.port}`,
-    s.state === 'online' && `ผู้เล่น ${s.players.online}/${s.players.max}`, s.mem_mb && `ใช้ RAM ${(s.mem_mb / 1024).toFixed(1)} GB`, `ตั้ง RAM ${s.ram_min_mb ? gb(s.ram_min_mb) + ' ถึง ' : 'ไม่เกิน '}${gb(s.ram_mb)} GB`].filter(Boolean).join(', ');
+    s.state === 'online' && s.players.max > 0 && `ผู้เล่น ${s.players.online}/${s.players.max}`, s.mem_mb && `ใช้ RAM ${(s.mem_mb / 1024).toFixed(1)} GB`, `ตั้ง RAM ${s.ram_min_mb ? gb(s.ram_min_mb) + ' ถึง ' : 'ไม่เกิน '}${gb(s.ram_mb)} GB`].filter(Boolean).join(', ');
   const acts = actions(s), key = s.id + JSON.stringify(acts);
   if (key !== lastActs) {  // rebuilt only on change, so a click or focus is never lost
     lastActs = key;
     $('acts').replaceChildren(...acts.map(([act, text, cls]) => {
       const b = document.createElement('button');
       b.className = 'btn ' + cls; b.textContent = text; b.setAttribute('aria-label', `${text} ${s.name}`);
+      if (act === 'wait') { b.setAttribute('aria-busy', 'true'); return b; }
       b.onclick = () => act === 'kill' ? askKill(s) : run(b, act, s.id);
       return b;
     }));
@@ -184,18 +202,24 @@ tabs.forEach((t, i) => {
 });
 $('ram-room').onsubmit = async e => {
   e.preventDefault();
-  try { await call('PUT', `/servers/${selected}/ram`, editRam.get()); notice('บันทึก RAM แล้ว มีผลตอนเปิดเซิร์ฟครั้งหน้า'); } catch (err) { notice(err.message); }
+  try { await working(e.submitter, () => call('PUT', `/servers/${selected}/ram`, editRam.get())); burstFrom(e.submitter); notice('บันทึก RAM แล้ว มีผลตอนเปิดเซิร์ฟครั้งหน้า'); } catch (err) { notice(err.message); }
 };
 
+const LEADS_TO = { start: 'starting', stop: 'stopping', restart: 'stopping' };
+
 async function run(button, act, id) {
-  button.disabled = true;
   notice('');
+  if (act === 'start') burstFrom(button);
+  if (LEADS_TO[act]) guess(id, LEADS_TO[act]);
   try {
-    if (act === 'dismiss') await call('DELETE', `/servers/${id}`);
-    else await call('POST', `/servers/${id}/${act}`);
+    await working(button, () => act === 'dismiss' ? call('DELETE', `/servers/${id}`) : call('POST', `/servers/${id}/${act}`));
     if (act === 'start' && id === selected) loadLog(id);
-  } catch (e) { notice(e.message); }
-  button.disabled = false;
+  } catch (e) {
+    const g = guesses.get(id);  // it didn't happen, so put things back
+    if (g) { guesses.delete(id); const s = state.servers.find(x => x.id === id); if (s) s.state = g.from; }
+    notice(e.message);
+    draw();
+  }
 }
 
 function askKill(s) {
@@ -231,7 +255,7 @@ function show(next) {
   draw();
   if (view !== 'create' || !fresh) return;
   $('create-error').textContent = '';
-  drawKinds($('kinds'), draft.kind, k => { draft.kind = k; loadVersions(); });
+  drawKinds($('kinds'), draft.kind, k => { draft.kind = k; loadVersions(); pulse('hop', 800); });
   if (!newRam) { newRam = ramPicker($('ram-new'), state.host.ram_mb); newRam.set(2048, Math.min(4096, state.host.ram_mb - 1024)); }
   loadVersions();
   scrollTo(0, 0);
@@ -242,14 +266,13 @@ $('create').onsubmit = async e => {
   const f = e.target.elements;
   $('create-error').textContent = '';
   if (!draft.version) { $('create-error').textContent = 'เลือกเวอร์ชันก่อนนะ'; return; }
-  e.submitter.disabled = true;
   try {
-    const { id } = await call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, ...newRam.get(), port: +f.port.value, eula: f.eula.checked });
+    const { id } = await working(e.submitter, () => call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, ...newRam.get(), port: +f.port.value, eula: f.eula.checked }));
+    burstFrom(e.submitter);
     f.name.value = ''; f.eula.checked = false;
     selected = id;
     show('home');
-  } catch (err) { $('create-error').textContent = err.message; }
-  e.submitter.disabled = false;
+  } catch (err) { $('create-error').textContent = err.message; play($('create-error'), 'nudge'); }
 };
 
 // --- small things
@@ -258,20 +281,22 @@ $('command').onsubmit = async e => {
   e.preventDefault();
   const text = $('line').value.trim();
   if (!text) return;
-  try { await call('POST', `/servers/${selected}/command`, { command: text }); $('line').value = ''; notice(''); $('log').scrollTop = $('log').scrollHeight; }
-  catch (err) { notice(err.message); }
+  $('line').value = '';
+  try { await working(e.submitter ?? $('command').querySelector('button'), () => call('POST', `/servers/${selected}/command`, { command: text })); notice(''); $('log').scrollTop = $('log').scrollHeight; }
+  catch (err) { $('line').value ||= text; notice(err.message); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
 $('momo').onclick = () => {
   const s = current(), [face] = mood(s, state.host);
   pulse('hop', 800);
+  burstFrom($('momo'), ['#ffb3c8', '#ffd9e4', '#83cdaa'], 7);
   clearTimeout(chatter);
   chatter = setTimeout(() => { chatter = null; draw(); }, 2200);
   drawMomo(face, face === 'sleep' ? 'งืม... ขออีกห้านาที' : POKES[Math.random() * POKES.length | 0]);
 };
 let still = localStorage.getItem('momo-still') ?? String(matchMedia('(prefers-reduced-motion: reduce)').matches);
 function applyMotion() {
-  $('world').classList.toggle('still', still === 'true' || document.hidden);
+  document.documentElement.classList.toggle('still', still === 'true' || document.hidden);
   $('motion').textContent = still === 'true' ? 'เปิดอนิเมชัน' : 'ปิดอนิเมชัน';
 }
 $('motion').onclick = () => { still = String(still !== 'true'); localStorage.setItem('momo-still', still); applyMotion(); };

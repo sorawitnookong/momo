@@ -51,6 +51,8 @@ export function ramPicker(box, totalMb) {
   };
   low.oninput = () => { if (+low.value > +high.value) high.value = low.value; draw(); };
   high.oninput = () => { if (+high.value < +low.value) low.value = high.value; draw(); };
+  row.onpointermove = e => { const n = [...row.children].indexOf(e.target); [...row.children].forEach((b, i) => { b.style.setProperty('--lift', n < 0 ? 0 : Math.max(0, 3 - Math.abs(i - n))); }); };
+  row.onpointerleave = () => [...row.children].forEach(b => b.style.setProperty('--lift', 0));
   row.onclick = e => {  // a block moves whichever handle is closer
     const n = [...row.children].indexOf(e.target) + 1;
     if (!n) return;

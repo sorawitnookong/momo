@@ -52,14 +52,14 @@
         <div class="say" id="say" role="status"></div>
         <button class="momo" id="momo" aria-label="ทัก Momo"><svg viewBox="0 0 100 100" aria-hidden="true"><g class="body"><use href="#block"/>
           <g fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round">
-            <g class="face f-happy"><circle cx="35" cy="52" r="3" fill="#45206f"/><circle cx="65" cy="52" r="3" fill="#45206f"/><path d="M43 63q7 8 14 0"/></g>
+            <g class="face f-happy"><g class="eyes"><circle cx="35" cy="52" r="3" fill="#45206f"/><circle cx="65" cy="52" r="3" fill="#45206f"/></g><path d="M43 63q7 8 14 0"/></g>
             <g class="face f-sleep"><path d="M28 52q7 6 14 0M58 52q7 6 14 0M47 67h6"/><text x="82" y="8" font-size="22" font-weight="700" fill="#45206f" stroke="none">z</text></g>
             <g class="face f-hot"><path d="M29 48l11 5-11 5M71 48l-11 5 11 5M42 70q4-6 8 0t8 0"/><path d="M88 30q-9 13 0 15 9-2 0-15z" fill="#8fcdf7" stroke="none"/></g>
             <g class="face f-scared"><circle cx="35" cy="50" r="8" fill="#fff"/><circle cx="65" cy="50" r="8" fill="#fff"/><circle cx="35" cy="50" r="1.5"/><circle cx="65" cy="50" r="1.5"/><ellipse cx="50" cy="70" rx="5" ry="6" fill="#45206f"/></g>
           </g></g></svg></button>
       </div>
       <div class="stacks"><div class="stack" id="cpu"></div><div class="stack" id="ram"></div>
-        <button class="chest" id="chest" popovertarget="disk-panel"><b id="disk-free"></b><svg viewBox="0 0 72 60" aria-hidden="true"><path d="M4 8h64v18H4z" fill="#d98aa6"/><path d="M4 26h64v32H4z" fill="#fff1f5"/><rect id="disk-fill" x="8" width="56" fill="#ff9dbd"/><path d="M4 8h64v50H4zM4 26h64" fill="none" stroke="#a8567a" stroke-width="4"/><path d="M31 20h10v14H31z" fill="#ffd76e" stroke="#a8567a" stroke-width="2"/></svg><span id="disk-name"></span></button></div>
+        <button class="chest" id="chest" popovertarget="disk-panel"><b id="disk-free"></b><svg viewBox="0 0 72 60" aria-hidden="true"><path d="M4 26h64v32H4z" fill="#fff1f5"/><rect id="disk-fill" x="8" width="56" fill="#ff9dbd"/><path d="M4 26h64v32H4z" fill="none" stroke="#a8567a" stroke-width="4"/><g class="lid"><path d="M4 8h64v18H4z" fill="#d98aa6" stroke="#a8567a" stroke-width="4"/><path d="M31 20h10v14H31z" fill="#ffd76e" stroke="#a8567a" stroke-width="2"/></g></svg><span id="disk-name"></span></button></div>
     </section>
 
     <section class="under">
@@ -90,7 +90,7 @@
         <fieldset><legend>ให้ RAM เท่าไหร่</legend><div id="ram-new"></div></fieldset>
         <div class="pair"><label>ชื่อเซิร์ฟ<input name="name" required maxlength="40"></label>
         <label>Port<input name="port" type="number" min="1024" max="65535" value="25565" required></label></div>
-        <label class="check"><input name="eula" type="checkbox" required><span>ยอมรับ <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">Minecraft EULA</a></span></label>
+        <label class="check"><input name="eula" type="checkbox" role="switch" class="flip" required><span>ยอมรับ <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">Minecraft EULA</a></span></label>
         <p class="error" id="create-error" role="alert"></p>
         <div class="row"><button class="btn go">สร้างเลย</button><button type="button" class="btn" data-view="home">ยกเลิก</button></div>
       </form>

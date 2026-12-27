@@ -1,4 +1,6 @@
 // The mod shelf of one server.
+import { leave, play, working } from './motion.js';
+
 const $ = id => document.getElementById(id);
 let id = null, busy = false;
 
@@ -16,12 +18,19 @@ export function setup(call, notice) {
       on.className = 'switch'; on.setAttribute('role', 'switch'); on.setAttribute('aria-checked', f.on); on.setAttribute('aria-label', `ใช้ ${f.name}`);
       del.className = 'btn small'; del.textContent = 'ลบ'; del.setAttribute('aria-label', `ลบ ${f.name}`);
       const path = `/servers/${id}/mods/${encodeURIComponent(f.name)}`;
-      on.onclick = () => act(call('POST', `${path}/toggle`));
+      on.onclick = () => {  // flips at once, and flips back if the server says no
+        const want = on.getAttribute('aria-checked') !== 'true', set = v => { on.setAttribute('aria-checked', v); li.classList.toggle('off', !v); };
+        set(want);
+        working(on, () => act(call('POST', `${path}/toggle`).catch(e => { set(!want); play(li, 'nudge'); throw e; })));
+      };
       del.onclick = () => {
         $('ask-title').textContent = `ลบ ${f.name}?`;
         $('ask-text').textContent = 'ไฟล์จะหายจากเซิร์ฟ และบล็อกหรือของจาก mod นี้ในแมพอาจหายตามไปด้วยตอนเปิดครั้งหน้า';
         $('ask').returnValue = 'no';
-        $('ask').onclose = () => { if ($('ask').returnValue === 'yes') act(call('DELETE', path)); };
+        $('ask').onclose = () => { if ($('ask').returnValue !== 'yes') return;
+          const after = li.nextSibling, gone = call('DELETE', path);
+          leave(li);
+          act(gone.catch(e => { $('shelf').insertBefore(li, after?.isConnected ? after : null); play(li, 'nudge'); throw e; })); };
         $('ask').showModal();
       };
       li.append(on, name, size, del);
@@ -33,12 +42,14 @@ export function setup(call, notice) {
   async function put(files) {
     if (busy) return;
     busy = true;
+    $('drop').setAttribute('aria-busy', 'true');
     const at = id, bad = [];
     for (const [i, f] of files.entries()) {
       $('drop-text').textContent = `กำลังใส่ ${i + 1}/${files.length}: ${f.name}`;
       try { await call('PUT', `/servers/${at}/mods/${encodeURIComponent(f.name)}`, f); } catch (e) { bad.push(e.message); }
     }
     busy = false;
+    $('drop').removeAttribute('aria-busy');
     if (at === id) await act(call('GET', `/servers/${at}/mods`));
     if (bad.length) notice(bad.join(' / '));
   }

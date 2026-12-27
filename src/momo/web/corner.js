@@ -1,4 +1,5 @@
 // The two signs hanging top right: the bell and the Momo account.
+import { burstFrom, play, working } from './motion.js';
 import { CAT } from './houses.js';
 
 const $ = id => document.getElementById(id);
@@ -37,7 +38,7 @@ export function setup(call, { goTo, relogin }) {
     if (items.length && items[0].id > seen) await call('POST', '/notices/seen', { upto: items[0].id });
   };
   $('bell-panel').addEventListener('toggle', e => { if (e.newState === 'open') news().catch(() => {}); });
-  $('bell-clear').onclick = () => call('DELETE', '/notices').then(news).catch(() => {});
+  $('bell-clear').onclick = () => { $('news').replaceChildren(); $('bell-clear').hidden = true; call('DELETE', '/notices').then(news, news).catch(() => {}); };
 
   const note = t => { $('me-note').textContent = t; };
   const me = data => {
@@ -57,19 +58,21 @@ export function setup(call, { goTo, relogin }) {
     $('others').hidden = data.sessions < 2;
   };
   const load = () => call('GET', '/account').then(me).catch(() => {});
-  const doing = (work, done) => work.then(d => { note(done); return d; }, e => note(e.message));
+  const doing = (button, work, done) => working(button, () => work().then(() => { note(done); burstFrom(button); }, e => { note(e.message); play($('me-note'), 'nudge'); }));
   $('me-panel').addEventListener('toggle', e => { note(''); if (e.newState === 'open') load(); });
   $('me-form').onsubmit = e => {
     e.preventDefault();
     const f = e.target.elements;
-    doing(call('PUT', '/account', { name: f.name.value, avatar: f.avatar.value }).then(me), 'บันทึกแล้ว');
+    const old = [$('me-pic').innerHTML, $('me-name').textContent];
+    $('me-pic').innerHTML = face(f.avatar.value); $('me-name').textContent = f.name.value;
+    doing(e.submitter, () => call('PUT', '/account', { name: f.name.value, avatar: f.avatar.value }).then(me, err => { [$('me-pic').innerHTML, $('me-name').textContent] = old; throw err; }), 'บันทึกแล้ว');
   };
   $('pw-form').onsubmit = e => {
     e.preventDefault();
     const f = e.target.elements;
-    doing(call('POST', '/account/password', { old: f.old.value, new: f.new.value }).then(() => { e.target.reset(); load(); relogin(); }), 'เปลี่ยนรหัสแล้ว เครื่องอื่นต้องเข้าใหม่');
+    doing(e.submitter, () => call('POST', '/account/password', { old: f.old.value, new: f.new.value }).then(() => { e.target.reset(); load(); relogin(); }), 'เปลี่ยนรหัสแล้ว เครื่องอื่นต้องเข้าใหม่');
   };
-  $('others').onclick = () => doing(call('POST', '/account/logout-others').then(me), 'ให้เครื่องอื่นออกหมดแล้ว');
+  $('others').onclick = e => doing(e.currentTarget, () => call('POST', '/account/logout-others').then(me), 'ให้เครื่องอื่นออกหมดแล้ว');
   $('logout').onclick = () => call('POST', '/logout').then(() => location.reload(), e => note(e.message));
   return { load };
 }
