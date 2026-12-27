@@ -1,0 +1,32 @@
+[project]
+name = "momo"
+version = "0.1.0"
+description = "Momo - a small web panel for running Minecraft servers at home"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "pillow>=13.0.0",
+    "psutil>=6",
+    "pystray>=0.19.5",
+    "uvicorn[standard]>=0.32",
+]
+
+[project.scripts]
+momo = "momo.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+python-preference = "only-managed"

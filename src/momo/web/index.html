@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffc4d8">
+<title>Momo</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+  <symbol id="block" viewBox="0 0 100 100">
+    <path d="M6 26 20 8H80L94 26Z" fill="#ffd9e4"/><path d="M56 8q8-9 17-5-3 9-13 10z" fill="#83cdaa"/>
+    <rect x="6" y="25" width="88" height="70" rx="7" fill="#ffb3c8"/><path d="M6 82h88v6a7 7 0 0 1-7 7H13a7 7 0 0 1-7-7z" fill="#f594b2"/>
+    <rect x="14" y="62" width="14" height="8" fill="#ff86a9"/><rect x="72" y="62" width="14" height="8" fill="#ff86a9"/>
+  </symbol>
+</defs></svg>
+
+<section id="gate" class="gate" hidden>
+  <form id="gate-form" class="door-form">
+    <img src="icon.svg" alt="" width="96" height="96">
+    <h1>Momo</h1>
+    <p id="gate-text"></p>
+    <label for="password">รหัสผ่าน</label>
+    <input id="password" type="password" required maxlength="200">
+    <p class="error" id="gate-error" role="alert"></p>
+    <button class="btn go" id="gate-go"></button>
+  </form>
+</section>
+
+<div class="world" id="world" hidden>
+  <aside class="wall">
+    <div class="brand"><img src="icon.svg" alt="" width="44" height="44"><b>Momo</b></div>
+    <nav aria-label="เมนูหลัก">
+      <button data-view="home">บ้าน</button>
+      <button data-view="create">สร้างเซิร์ฟใหม่</button>
+      <button id="logout">ออกจากระบบ</button>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <section class="scene" id="scene" aria-label="เซิร์ฟเวอร์ทั้งหมด">
+      <svg class="hill" viewBox="0 0 800 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 120V70H90V46H210V28H330V58H450V80H560V52H680V34H800V120Z" fill="#ffc3d6"/></svg>
+      <div class="top"><h1>บ้านของพวกเรา</h1><button class="btn" id="motion"></button></div>
+      <svg class="melly" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" fill="#fff" fill-opacity=".5" stroke="#b58cf5" stroke-width="4"/><path d="M22 38q5-14 18-19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="36" cy="54" r="5" fill="#45206f"/><circle cx="64" cy="54" r="5" fill="#45206f"/><path d="M43 65q7 7 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/></svg>
+      <div class="street" id="street"><div class="houses" id="houses"></div>
+        <div class="say" id="say" role="status"></div>
+        <button class="momo" id="momo" aria-label="ทัก Momo"><svg viewBox="0 0 100 100" aria-hidden="true"><g class="body"><use href="#block"/>
+          <g fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round">
+            <g class="face f-happy"><circle cx="35" cy="52" r="3" fill="#45206f"/><circle cx="65" cy="52" r="3" fill="#45206f"/><path d="M43 63q7 8 14 0"/></g>
+            <g class="face f-sleep"><path d="M28 52q7 6 14 0M58 52q7 6 14 0M47 67h6"/><text x="82" y="8" font-size="22" font-weight="700" fill="#45206f" stroke="none">z</text></g>
+            <g class="face f-hot"><path d="M29 48l11 5-11 5M71 48l-11 5 11 5M42 70q4-6 8 0t8 0"/><path d="M88 30q-9 13 0 15 9-2 0-15z" fill="#8fcdf7" stroke="none"/></g>
+            <g class="face f-scared"><circle cx="35" cy="50" r="8" fill="#fff"/><circle cx="65" cy="50" r="8" fill="#fff"/><circle cx="35" cy="50" r="1.5"/><circle cx="65" cy="50" r="1.5"/><ellipse cx="50" cy="70" rx="5" ry="6" fill="#45206f"/></g>
+          </g></g></svg></button>
+      </div>
+      <div class="stacks"><div class="stack" id="cpu"></div><div class="stack" id="ram"></div></div>
+    </section>
+
+    <section class="under">
+      <p class="notice" id="notice" role="alert" hidden></p>
+      <div id="home">
+        <div id="empty" hidden><h2>ยังไม่มีบ้านเลย</h2><p>สร้างเซิร์ฟแรกกัน เดี๋ยว Momo โหลด Java กับตัวเซิร์ฟให้เอง</p><button class="btn go" data-view="create">สร้างเซิร์ฟใหม่</button></div>
+        <div id="detail" hidden>
+          <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
+          <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
+          <div id="console">
+            <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
+            <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
+          </div>
+        </div>
+      </div>
+      <form id="create" class="create" hidden>
+        <h2>สร้างเซิร์ฟใหม่</h2>
+        <label>ชื่อเซิร์ฟ<input name="name" required maxlength="40"></label>
+        <label>เวอร์ชัน Minecraft (Vanilla)<select name="version" required></select></label>
+        <label>RAM<select name="ram_mb"></select><small id="ram-note"></small></label>
+        <label>Port<input name="port" type="number" min="1024" max="65535" value="25565" required></label>
+        <label class="check"><input name="eula" type="checkbox" required><span>ยอมรับ <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">Minecraft EULA</a></span></label>
+        <p class="error" id="create-error" role="alert"></p>
+        <div class="row"><button class="btn go">สร้างเลย</button><button type="button" class="btn" data-view="home">ยกเลิก</button></div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<dialog id="kill"><form method="dialog"><h2>บังคับปิดเซิร์ฟ?</h2><p>แมพส่วนที่ยังไม่ได้เซฟจะหาย และอาจทำให้แมพเสียได้ ใช้เมื่อเซิร์ฟค้างจริงๆ เท่านั้น</p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no">ไม่ปิด รอต่อ</button><button class="btn halt" value="yes" id="kill-yes" disabled>บังคับปิด</button></div></form></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
