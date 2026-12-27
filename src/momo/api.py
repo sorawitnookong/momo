@@ -71,6 +71,7 @@ class NewServer(Ram):
     name: Name
     kind: Literal[catalog.KINDS]
     version: str = Field(max_length=20)
+    build: str | None = Field(None, max_length=20)
     port: int = Field(ge=1024, le=65535)
     eula: bool
 
@@ -109,7 +110,7 @@ class Hub:
 
 def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     auth, hub = Auth(home / "auth.json"), Hub()
-    cache: dict[str, tuple[float, list[str]]] = {}
+    cache: dict[str, tuple[float, list | dict]] = {}
     drives: dict = {"at": -1e9, "list": []}
 
     def snapshot() -> dict:
@@ -241,6 +242,14 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         auth.logout_others(request.cookies[COOKIE])
         return auth.profile()
 
+    @app.post("/api/quit")
+    async def quit_momo(request: Request, _: Manager = Depends(signed_in)):
+        # Only here: from another PC nobody could open it again.
+        if not is_loopback(request.client.host) or not getattr(app.state, "quit", None):
+            raise HTTPException(403, "ปิด Momo ได้จากเครื่องที่รัน Momo เท่านั้น")
+        app.state.quit()
+        return {"ok": True}
+
     @app.get("/api/notices")
     async def notices(m: Manager = Depends(signed_in)):
         return m.notices.view()
@@ -261,12 +270,21 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
             cache[kind] = (time.monotonic(), await catalog.versions(m.client, kind))
         return cache[kind][1]
 
+    @app.get("/api/builds")
+    async def builds(kind: Literal[catalog.KINDS], version: str, m: Manager = Depends(signed_in)):
+        if version not in await versions(kind, m):
+            raise HTTPException(422, f"ไม่มีเวอร์ชัน {version} ให้เลือก")
+        key = f"{kind} {version}"
+        if key not in cache or time.monotonic() - cache[key][0] > 600:
+            cache[key] = (time.monotonic(), await catalog.builds(m.client, kind, version))
+        return cache[key][1]
+
     @app.post("/api/servers")
     async def create(body: NewServer, m: Manager = Depends(signed_in)):
         if not body.eula:
             raise HTTPException(422, "ต้องยอมรับ Minecraft EULA ก่อน")
         fits(body.ram_mb)
-        return {"id": m.create(Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port))}
+        return {"id": m.create(Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port, body.build))}
 
     @app.put("/api/servers/{sid}/ram")
     async def set_ram(sid: str, body: Ram, m: Manager = Depends(signed_in)):

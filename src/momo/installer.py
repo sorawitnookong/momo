@@ -27,6 +27,7 @@ class Spec:
     ram_min_mb: int
     ram_mb: int
     port: int
+    build: str | None = None
 
 
 def properties(values: dict) -> str:
@@ -75,7 +76,7 @@ async def install(client, spec: Spec, sid: str, rcon_port: int, home: Path, prog
     files = staging / "files"
     try:
         progress("หาเวอร์ชัน", 0.0)
-        build = await catalog.resolve(client, spec.kind, spec.version)
+        build = await catalog.resolve(client, spec.kind, spec.version, spec.build)
         exe = await java.ensure(client, build.java_major, home / "java",
                                 lambda p: progress(f"โหลด Java {build.java_major}", 0.05 + p * 0.45))
         jar, share = ("installer.jar", 0.1) if build.installer else ("server.jar", 0.45)
@@ -86,7 +87,7 @@ async def install(client, spec: Spec, sid: str, rcon_port: int, home: Path, prog
         if build.installer:
             launch = await run_installer(exe, files, LABELS[spec.kind], progress)
         record = {
-            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version,
+            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version, "build": build.build,
             "java": build.java_major, "ram_min_mb": spec.ram_min_mb, "ram_mb": spec.ram_mb, "port": spec.port,
             "rcon_port": rcon_port, "rcon_password": secrets.token_hex(24), "created": time.time(), "launch": launch,
         }

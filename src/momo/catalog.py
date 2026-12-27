@@ -10,6 +10,7 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 PAPER = "https://fill.papermc.io/v3/projects/paper"
 FABRIC = "https://meta.fabricmc.net/v2/versions"
 FORGE_PROMOS = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+FORGE_BUILDS = "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json"  # the maven copy takes 30 s
 FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge"
 NEO_VERSIONS = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"
 NEO_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
@@ -23,6 +24,7 @@ class Build:
     algo: str | None
     digest: str | None
     java_major: int
+    build: str | None = None
     installer: bool = False
 
 
@@ -40,11 +42,15 @@ def neo_minecraft(version: str) -> str | None:
     return ".".join(base[:2] if base[2] == "0" else base)
 
 
-async def _neo_latest(client) -> dict[str, str]:
+def _order(version: str) -> list[int]:
+    return [int(p) for p in version.split(".")]
+
+
+async def _neo_builds(client) -> dict[str, list[str]]:
     data = await get_json(client, NEO_VERSIONS)
-    found: dict[str, str] = {}
-    for v in sorted((v for v in data["versions"] if neo_minecraft(v)), key=lambda v: [int(p) for p in v.split(".")]):
-        found[neo_minecraft(v)] = v
+    found: dict[str, list[str]] = {}
+    for v in sorted((v for v in data["versions"] if neo_minecraft(v)), key=_order, reverse=True):
+        found.setdefault(neo_minecraft(v), []).append(v)
     return found
 
 
@@ -52,6 +58,29 @@ async def _forge_latest(client) -> dict[str, str]:
     promos = (await get_json(client, FORGE_PROMOS))["promos"]
     found = {k.removesuffix("-latest"): v for k, v in promos.items() if k.endswith("-latest")}
     return found | {k.removesuffix("-recommended"): v for k, v in promos.items() if k.endswith("-recommended")}
+
+
+async def builds(client, kind: str, version: str) -> dict:
+    """The builds of one Minecraft version, newest first, and the one to use unless told otherwise."""
+    if kind == "paper":
+        data = await get_json(client, f"{PAPER}/versions/{version}/builds?channel=STABLE")
+        ids = [str(i) for i in sorted((b["id"] for b in data), reverse=True)]
+    elif kind == "fabric":
+        data = [v["loader"] for v in await get_json(client, f"{FABRIC}/loader/{version}")]
+        ids = [v["version"] for v in data if re.fullmatch(r"\d+\.\d+\.\d+", v["version"])]
+        ids = sorted((v for v in ids if _order(v) >= [0, 12, 0]), key=_order, reverse=True)  # older ones have no server jar
+        stable = next((v["version"] for v in data if v["stable"]), None)
+        return {"builds": ids, "best": stable if stable in ids else next(iter(ids), None)}
+    elif kind == "forge":
+        data, best = await asyncio.gather(get_json(client, FORGE_BUILDS), _forge_latest(client))
+        ids = [v.removeprefix(f"{version}-") for v in data.get(version, [])]
+        ids = sorted((v for v in ids if re.fullmatch(r"\d+(\.\d+)+", v)), key=_order, reverse=True)
+        return {"builds": ids, "best": best[version] if best.get(version) in ids else next(iter(ids), None)}
+    elif kind == "neoforge":
+        ids = (await _neo_builds(client)).get(version, [])
+    else:
+        ids = []
+    return {"builds": ids, "best": next(iter(ids), None)}
 
 
 async def _offered(client, kind: str):
@@ -62,7 +91,7 @@ async def _offered(client, kind: str):
     if kind == "forge":
         return await _forge_latest(client)
     if kind == "neoforge":
-        return await _neo_latest(client)
+        return await _neo_builds(client)
     return None
 
 
@@ -71,7 +100,7 @@ async def versions(client, kind: str) -> list[str]:
     return [v["id"] for v in releases if offered is None or v["id"] in offered]
 
 
-async def resolve(client, kind: str, version: str) -> Build:
+async def resolve(client, kind: str, version: str, build: str | None = None) -> Build:
     entry = next((v for v in await _releases(client) if v["id"] == version), None)
     if entry is None or kind not in KINDS:
         raise DownloadError(f"ไม่มีเวอร์ชัน {version} ให้เลือก")
@@ -80,26 +109,25 @@ async def resolve(client, kind: str, version: str) -> Build:
     if kind == "vanilla":
         jar = data["downloads"]["server"]
         return Build(jar["url"], "sha1", jar["sha1"], major)
+
+    # Only a build from the maker's own list is ever put into an address.
+    offered = await builds(client, kind, version)
+    build = build or offered["best"]
+    if build is None:
+        raise DownloadError(f"{kind} ยังไม่มีตัวเสถียรสำหรับ {version} ลองเวอร์ชันอื่นก่อนนะ")
+    if build not in offered["builds"]:
+        raise DownloadError(f"ไม่มี {kind} {build} สำหรับ {version}")
     if kind == "paper":
-        builds = await get_json(client, f"{PAPER}/versions/{version}/builds?channel=STABLE")
-        if not builds:
-            raise DownloadError(f"Paper {version} ยังไม่มีตัวเสถียร ลองเวอร์ชันอื่นก่อนนะ")
-        jar = max(builds, key=lambda b: b["id"])["downloads"]["server:default"]
-        return Build(jar["url"], "sha256", jar["checksums"]["sha256"], major)
+        jar = (await get_json(client, f"{PAPER}/versions/{version}/builds/{build}"))["downloads"]["server:default"]
+        return Build(jar["url"], "sha256", jar["checksums"]["sha256"], major, build)
     if kind == "fabric":
-        loaders, installers = await asyncio.gather(
-            get_json(client, f"{FABRIC}/loader"), get_json(client, f"{FABRIC}/installer"))
-        loader = next(v["version"] for v in loaders if v["stable"])
-        installer = next(v["version"] for v in installers if v["stable"])
+        installer = next(v["version"] for v in await get_json(client, f"{FABRIC}/installer") if v["stable"])
         # Built on request by Fabric, which publishes no checksum for it.
-        return Build(f"{FABRIC}/loader/{version}/{loader}/{installer}/server/jar", None, None, major)
+        return Build(f"{FABRIC}/loader/{version}/{build}/{installer}/server/jar", None, None, major, build)
     if kind == "forge":
-        found, name, base, algo = await _forge_latest(client), "forge", FORGE_MAVEN, "sha1"
+        name, base, algo, full = "forge", FORGE_MAVEN, "sha1", f"{version}-{build}"
     else:
-        found, name, base, algo = await _neo_latest(client), "neoforge", NEO_MAVEN, "sha256"
-    if version not in found:
-        raise DownloadError(f"{name} ไม่มีสำหรับ {version}")
-    full = f"{version}-{found[version]}" if kind == "forge" else found[version]
+        name, base, algo, full = "neoforge", NEO_MAVEN, "sha256", build
     url = f"{base}/{full}/{name}-{full}-installer.jar"
     digest = (await get_text(client, f"{url}.{algo}")).split()[0]
-    return Build(url, algo, digest, major, installer=True)
+    return Build(url, algo, digest, major, build, installer=True)

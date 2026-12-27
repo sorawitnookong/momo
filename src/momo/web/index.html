@@ -87,6 +87,7 @@
       <form id="create" class="create" hidden>
         <fieldset><legend>อยากได้บ้านแบบไหน</legend><div class="kinds" id="kinds"></div></fieldset>
         <fieldset><legend>Minecraft เวอร์ชันไหน</legend><div class="blocks" id="versions"></div></fieldset>
+        <fieldset id="build-pick" hidden><legend id="build-title"></legend><div class="blocks" id="builds"></div><button type="button" class="btn small" id="all-builds" hidden></button></fieldset>
         <fieldset><legend>ให้ RAM เท่าไหร่</legend><div id="ram-new"></div></fieldset>
         <div class="pair"><label>ชื่อเซิร์ฟ<input name="name" required maxlength="40"></label>
         <label>Port<input name="port" type="number" min="1024" max="65535" value="25565" required></label></div>
@@ -105,9 +106,9 @@
   <p class="facts" id="me-facts"></p>
   <details><summary>เปลี่ยนรหัสผ่าน</summary><form id="pw-form"><label>รหัสเดิม<input name="old" type="password" required autocomplete="current-password"></label><label>รหัสใหม่ อย่างน้อย 8 ตัว<input name="new" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn">เปลี่ยนรหัส</button></form></details>
   <p class="error" id="me-note" role="status"></p>
-  <div class="row"><button class="btn small" id="motion"></button><button class="btn small" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button></div>
+  <div class="row"><button class="btn small" id="motion"></button><button class="btn small" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button><button class="btn small halt" id="quit" hidden>ปิด Momo</button></div>
 </div>
-<dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ไม่ลบ</button><button class="btn halt" value="yes">ลบเลย</button></div></form></dialog>
+<dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ยกเลิก</button><button class="btn halt" value="yes" id="ask-yes"></button></div></form></dialog>
 <dialog id="kill"><form method="dialog"><h2>บังคับปิดเซิร์ฟ?</h2><p>แมพส่วนที่ยังไม่ได้เซฟจะหาย และอาจทำให้แมพเสียได้ ใช้เมื่อเซิร์ฟค้างจริงๆ เท่านั้น</p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no">ไม่ปิด รอต่อ</button><button class="btn halt" value="yes" id="kill-yes" disabled>บังคับปิด</button></div></form></dialog>
 <script type="module" src="app.js"></script>
 </body>

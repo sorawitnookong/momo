@@ -118,6 +118,10 @@ def test_account(app):
         assert c.post("/api/account/password", json={"old": "nope", "new": "brand new one"}).status_code == 422
         assert c.post("/api/account/password", json={"old": "long enough", "new": "brand new one"}).status_code == 200
         assert phone.get("/api/account").status_code == 401
+        assert phone.post("/api/quit").status_code == 401
+        quits = []
+        app.state.quit = lambda: quits.append(1)
+        assert c.post("/api/quit").status_code == 200 and quits == [1]
         assert c.get("/api/account").json()["name"] == "Melly"
         assert phone.post("/api/login", json={"password": "long enough"}).status_code == 401
         assert phone.post("/api/login", json={"password": "brand new one"}).status_code == 200

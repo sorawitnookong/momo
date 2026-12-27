@@ -10,7 +10,7 @@ const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้
 const POKES = ['ฮึบ!', 'จั๊กจี้นะ', 'วันนี้ขุดเพชรกันไหม'];
 let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell: { unread: 0, latest: 0 } }, selected = null, view = 'home', before = {};
 let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
-const draft = { kind: 'neoforge', version: null };
+const draft = { kind: 'neoforge', version: null, build: null };
 let newRam = null, editRam = null;
 const guesses = new Map();  // what a press should lead to, shown until the server says so itself
 
@@ -52,6 +52,7 @@ async function enter() {
   try { s = await call('GET', '/session'); } catch { return setTimeout(enter, 3000); }
   $('gate').hidden = s.signed_in;
   $('world').hidden = !s.signed_in;
+  $('quit').hidden = !s.can_setup;  // only on the PC that runs Momo
   if (s.signed_in) { loadMe(); return connect(); }
   const setup = s.needs_setup;
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
@@ -77,7 +78,7 @@ function connect() {
     if (m.type === 'state') { state = m; applyGuesses(); draw(); }
     else if (m.id === selected) addLines(m.lines);
   };
-  ws.onclose = () => { if (ws === socket && !$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
+  ws.onclose = () => { if (!closed && ws === socket && !$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
 }
 
 // --- console
@@ -155,7 +156,7 @@ function draw() {
   $('name').textContent = s.name;
   $('tag').textContent = LABEL[s.state];
   $('tag').className = 'tag ' + s.state;
-  $('meta').textContent = [`${KINDS[s.kind].name} ${s.version}`, s.java && `Java ${s.java}`, `port ${s.port}`,
+  $('meta').textContent = [`Minecraft ${s.version}`, s.kind !== 'vanilla' && s.build ? `${KINDS[s.kind].name} ${s.build}` : KINDS[s.kind].name, s.java && `Java ${s.java}`, `port ${s.port}`,
     s.state === 'online' && s.players.max > 0 && `ผู้เล่น ${s.players.online}/${s.players.max}`, s.mem_mb && `ใช้ RAM ${(s.mem_mb / 1024).toFixed(1)} GB`, `ตั้ง RAM ${s.ram_min_mb ? gb(s.ram_min_mb) + ' ถึง ' : 'ไม่เกิน '}${gb(s.ram_mb)} GB`].filter(Boolean).join(', ');
   const acts = actions(s), key = s.id + JSON.stringify(acts);
   if (key !== lastActs) {  // rebuilt only on change, so a click or focus is never lost
@@ -234,17 +235,58 @@ function askKill(s) {
 
 // --- creating
 
+let closed = false;
+$('quit').onclick = () => {
+  $('me-panel').hidePopover();
+  $('ask-title').textContent = 'ปิด Momo?';
+  $('ask-text').textContent = 'ทุกเซิร์ฟจะเซฟและปิดก่อน แล้ว Momo ค่อยปิด อยากใช้อีกให้เปิด Momo.exe';
+  $('ask-yes').textContent = 'เซฟแล้วปิด';
+  $('ask').returnValue = 'no';
+  $('ask').onclose = async () => {
+    if ($('ask').returnValue !== 'yes') return;
+    try { await call('POST', '/quit'); closed = true; notice('กำลังเซฟและปิด Momo ปิดแท็บนี้ได้เลย'); } catch (e) { notice(e.message); }
+  };
+  $('ask').showModal();
+};
+
+const FEW = 8;
+
+async function loadBuilds() {
+  const { kind, version } = draft, same = () => kind === draft.kind && version === draft.version;
+  draft.build = null;
+  $('build-pick').hidden = kind === 'vanilla' || !version;
+  $('all-builds').hidden = true;
+  if ($('build-pick').hidden) return;
+  $('build-title').textContent = `${KINDS[kind].name} ตัวไหน`;
+  $('builds').replaceChildren('กำลังหา...');
+  try {
+    const { builds, best } = await call('GET', `/builds?kind=${kind}&version=${encodeURIComponent(version)}`);
+    if (!same()) return;
+    draft.build = best;
+    const pick = v => { draft.build = v; };
+    const some = builds.slice(0, FEW);
+    if (best && !some.includes(best)) some.push(best);
+    drawVersions($('builds'), some, best, pick, 'build', best);
+    if (!builds.length) $('builds').replaceChildren('เวอร์ชันนี้ยังไม่มีตัวเสถียร เลือกเวอร์ชันอื่นก่อนนะ');
+    $('all-builds').hidden = builds.length <= some.length;
+    $('all-builds').textContent = `ดูทั้งหมด ${builds.length} ตัว`;
+    $('all-builds').onclick = () => { drawVersions($('builds'), builds, draft.build, pick, 'build', best); $('all-builds').hidden = true; $('builds').querySelector(':checked')?.focus(); };
+  } catch (e) { if (same()) $('builds').replaceChildren(e.message); }
+}
+
 async function loadVersions() {
   const kind = draft.kind;
   draft.version = null;
   $('versions').replaceChildren('กำลังหาเวอร์ชัน...');
+  loadBuilds();
   draw();
   try {
     const list = await call('GET', '/versions?kind=' + kind);
     if (kind !== draft.kind) return;  // another house was picked meanwhile
     draft.version = list.includes(KINDS[kind].pick) ? KINDS[kind].pick : list[0];
-    drawVersions($('versions'), list, draft.version, v => { draft.version = v; draw(); });
+    drawVersions($('versions'), list, draft.version, v => { draft.version = v; draw(); loadBuilds(); });
     draw();
+    loadBuilds();
   } catch (e) { if (kind === draft.kind) $('versions').replaceChildren(e.message); }
 }
 
@@ -267,7 +309,7 @@ $('create').onsubmit = async e => {
   $('create-error').textContent = '';
   if (!draft.version) { $('create-error').textContent = 'เลือกเวอร์ชันก่อนนะ'; return; }
   try {
-    const { id } = await working(e.submitter, () => call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, ...newRam.get(), port: +f.port.value, eula: f.eula.checked }));
+    const { id } = await working(e.submitter, () => call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, build: draft.build, ...newRam.get(), port: +f.port.value, eula: f.eula.checked }));
     burstFrom(e.submitter);
     f.name.value = ''; f.eula.checked = false;
     selected = id;

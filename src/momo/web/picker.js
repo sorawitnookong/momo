@@ -22,8 +22,12 @@ export function drawKinds(box, chosen, onPick) {
   }));
 }
 
-export function drawVersions(box, list, chosen, onPick) {
-  box.replaceChildren(...list.map(v => choice('version', v, [text('span', v)], onPick, v === chosen)));
+export function drawVersions(box, list, chosen, onPick, group = 'version', best = null) {
+  box.replaceChildren(...list.map(v => {
+    const block = text('span', v);
+    if (v === best) block.append(text('small', 'แนะนำ'));
+    return choice(group, v, [block], onPick, v === chosen);
+  }));
 }
 
 /** Two handles over one row of blocks, one block per GB. Returns { get, set }. */

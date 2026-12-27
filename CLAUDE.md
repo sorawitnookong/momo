@@ -5,7 +5,7 @@
 
 ## คำสั่ง
 
-- รัน: `uv run momo --no-tray` (ลองด้วยข้อมูลแยก: ตั้ง `MOMO_HOME` เป็นโฟลเดอร์ชั่วคราว แล้วใช้ `--port 8781 --no-browser`)
+- รัน: `uv run momo` (ลองด้วยข้อมูลแยก: ตั้ง `MOMO_HOME` เป็นโฟลเดอร์ชั่วคราว แล้วใช้ `--port 8781 --no-browser`)
 - เทสต์: `uv run pytest` รันแยกไฟล์พร้อมกันได้
 - build: `packaging\build.bat` ได้ `dist\Momo.exe`
 

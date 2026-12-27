@@ -84,7 +84,7 @@ class Server:
         return self.state in RUNNING
 
     def view(self) -> dict:
-        keep = ("id", "name", "kind", "version", "java", "ram_mb", "ram_min_mb", "port")
+        keep = ("id", "name", "kind", "version", "build", "java", "ram_mb", "ram_min_mb", "port")
         overdue = self.stop_since is not None and time.monotonic() - self.stop_since > OVERDUE_SECONDS
         return {k: self.record.get(k) for k in keep} | {
             "state": self.state, "reason": self.reason, "players": self.players,

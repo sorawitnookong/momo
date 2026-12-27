@@ -26,6 +26,7 @@ export function setup(call, notice) {
       del.onclick = () => {
         $('ask-title').textContent = `ลบ ${f.name}?`;
         $('ask-text').textContent = 'ไฟล์จะหายจากเซิร์ฟ และบล็อกหรือของจาก mod นี้ในแมพอาจหายตามไปด้วยตอนเปิดครั้งหน้า';
+        $('ask-yes').textContent = 'ลบเลย';
         $('ask').returnValue = 'no';
         $('ask').onclose = () => { if ($('ask').returnValue !== 'yes') return;
           const after = li.nextSibling, gone = call('DELETE', path);

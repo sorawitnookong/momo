@@ -116,6 +116,8 @@ def with_forge(calls=None):
         if url == catalog.FORGE_PROMOS:
             return httpx.Response(200, json={"promos": {
                 "1.21.1-latest": "52.2", "1.21.1-recommended": "52.1", "1.16.5-latest": "36"}})
+        if url == catalog.FORGE_BUILDS:
+            return httpx.Response(200, json={"1.21.1": ["1.21.1-52.1", "1.21.1-52.10", "1.21.1-52.2", "1.21.1-52.3-beta"]})
         if url == catalog.NEO_VERSIONS:
             return httpx.Response(200, json={"versions": ["21.1.9", "21.1.10", "21.1.11-beta"]})
         if url.endswith("-installer.jar"):
@@ -136,6 +138,13 @@ def test_forge_and_neoforge_builds():
         assert "/1.21.1-52.1/forge-1.21.1-52.1-installer.jar" in forge.url and forge.installer
         neo = await catalog.resolve(net, "neoforge", "1.21.1")
         assert "/21.1.10/neoforge-21.1.10-installer.jar" in neo.url and neo.java_major == 21
+        assert await catalog.builds(net, "forge", "1.21.1") == {"builds": ["52.10", "52.2", "52.1"], "best": "52.1"}
+        assert await catalog.builds(net, "neoforge", "1.21.1") == {"builds": ["21.1.10", "21.1.9"], "best": "21.1.10"}
+        older = await catalog.resolve(net, "neoforge", "1.21.1", "21.1.9")
+        assert "/21.1.9/" in older.url and older.build == "21.1.9"
+        for wrong in ("21.1.11-beta", "../../x"):
+            with pytest.raises(DownloadError):
+                await catalog.resolve(net, "neoforge", "1.21.1", wrong)
     asyncio.run(go())
 
 
@@ -154,3 +163,32 @@ def test_start_arguments(tmp_path):
     m = Manager(tmp_path, None)
     assert m.argv({"java": 21, "ram_mb": 2048})[-3:] == ["-jar", "server.jar", "nogui"]  # made by phase 1
     assert m.argv({"java": 21, "ram_mb": 2048, "launch": ["@a.txt", "nogui"]})[-2:] == ["@a.txt", "nogui"]
+
+
+@pytest.mark.parametrize("resumes", [True, False])
+def test_download_carries_on_after_a_stall(tmp_path, resumes):
+    data, asked = bytes(range(256)) * 800, []
+
+    class Stall(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield data[:150_000]
+            raise httpx.ReadTimeout("stalled")
+
+    def answer(req):
+        asked.append(req.headers.get("range"))
+        if len(asked) == 1:
+            return httpx.Response(200, stream=Stall())
+        start = int(asked[-1].removeprefix("bytes=").rstrip("-"))
+        return httpx.Response(206, content=data[start:]) if resumes else httpx.Response(200, content=data)
+
+    net = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    asyncio.run(download(net, "https://x/a", tmp_path / "a", "sha1", hashlib.sha1(data).hexdigest()))
+    assert (tmp_path / "a").read_bytes() == data and asked == [None, "bytes=131072-"]
+
+
+def test_download_gives_up_in_the_end(tmp_path):
+    def answer(req):
+        raise httpx.ConnectError("no")
+    with pytest.raises(DownloadError):
+        asyncio.run(download(httpx.AsyncClient(transport=httpx.MockTransport(answer)), "https://x/a", tmp_path / "a"))
+    assert list(tmp_path.iterdir()) == []

@@ -92,7 +92,7 @@ class Manager:
         used |= {i["rcon_port"] for i in self.installs.values()}
         rcon_port = next(p for p in range(25575, 65535) if p not in used)
         self.installs[sid] = {
-            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version, "java": None,
+            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version, "build": spec.build, "java": None,
             "ram_min_mb": spec.ram_min_mb, "ram_mb": spec.ram_mb, "port": spec.port, "rcon_port": rcon_port, "state": "installing",
             "reason": "", "step": "เตรียมที่ดิน", "progress": 0.0,
             "players": {"online": 0, "max": 0}, "mem_mb": 0, "overdue": False}
