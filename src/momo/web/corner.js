@@ -1,0 +1,85 @@
+// The two signs hanging top right: the bell and the Momo account.
+import { CAT } from './houses.js';
+
+const $ = id => document.getElementById(id);
+const DOT = { online: '#74c39e', ready: '#74c39e', joined: '#86bfdf', left: '#c9b3f5', stopped: '#e8bd68', overdue: '#e8bd68', crashed: '#d64560', failed: '#d64560' };
+const FACES = {
+  momo: ['Momo', '<use href="#block"/><circle cx="35" cy="52" r="5" fill="#45206f"/><circle cx="65" cy="52" r="5" fill="#45206f"/><path d="M43 63q7 8 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/>'],
+  kumo: ['Kumo', `<rect width="100" height="100" rx="20" fill="#c8b6f0"/>${CAT}`],
+  melly: ['Melly', '<circle cx="50" cy="50" r="45" fill="#fff" stroke="#b58cf5" stroke-width="5"/><circle cx="36" cy="52" r="5" fill="#45206f"/><circle cx="64" cy="52" r="5" fill="#45206f"/><path d="M43 63q7 7 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/><circle cx="26" cy="62" r="6" fill="#ffb3c8"/><circle cx="74" cy="62" r="6" fill="#ffb3c8"/>'],
+};
+const face = who => `<svg viewBox="0 0 100 100" aria-hidden="true">${(FACES[who] ?? FACES.momo)[1]}</svg>`;
+let latest = null;
+
+function ago(at) {
+  const s = Date.now() / 1000 - at;
+  if (s < 60) return 'เมื่อกี้';
+  if (s < 3600) return `${Math.floor(s / 60)} นาทีที่แล้ว`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ชั่วโมงที่แล้ว`;
+  return new Date(at * 1000).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+export function setup(call, { goTo, relogin }) {
+  const news = async () => {
+    const { items, seen } = await call('GET', '/notices');
+    $('bell-clear').hidden = !items.length;
+    $('news').replaceChildren(...(items.length ? items : [{ text: 'ยังไม่มีอะไรใหม่ เงียบสงบดี' }]).map(n => {
+      const li = document.createElement('li');
+      if (!n.id) { li.textContent = n.text; return li; }
+      const b = document.createElement('button'), t = document.createElement('span'), when = document.createElement('small');
+      t.textContent = n.text; when.textContent = ago(n.at);
+      b.style.setProperty('--dot', DOT[n.kind] ?? '#c9b3f5');
+      b.classList.toggle('new', n.id > seen);
+      b.onclick = () => { $('bell-panel').hidePopover(); goTo(n.server); };
+      b.append(t, when); li.append(b);
+      return li;
+    }));
+    if (items.length && items[0].id > seen) await call('POST', '/notices/seen', { upto: items[0].id });
+  };
+  $('bell-panel').addEventListener('toggle', e => { if (e.newState === 'open') news().catch(() => {}); });
+  $('bell-clear').onclick = () => call('DELETE', '/notices').then(news).catch(() => {});
+
+  const note = t => { $('me-note').textContent = t; };
+  const me = data => {
+    $('me-pic').innerHTML = face(data.avatar);
+    $('me-name').textContent = data.name;
+    $('me').setAttribute('aria-label', `บัญชี Momo ของ ${data.name}`);
+    $('me-form').elements.name.value = data.name;
+    $('faces').replaceChildren(...Object.entries(FACES).map(([id, [name]]) => {
+      const l = document.createElement('label'), i = document.createElement('input'), pic = document.createElement('span');
+      Object.assign(i, { type: 'radio', name: 'avatar', value: id, checked: id === data.avatar, className: 'sr' });
+      i.setAttribute('aria-label', name);
+      pic.className = 'avatar'; pic.innerHTML = face(id);
+      l.append(i, pic);
+      return l;
+    }));
+    $('me-facts').textContent = `${data.previous ? `เข้าใช้ครั้งก่อน ${ago(data.previous.at)} จาก ${data.previous.ip}` : 'เข้าใช้ครั้งแรก'} ตอนนี้เข้าอยู่ ${data.sessions} เครื่อง`;
+    $('others').hidden = data.sessions < 2;
+  };
+  const load = () => call('GET', '/account').then(me).catch(() => {});
+  const doing = (work, done) => work.then(d => { note(done); return d; }, e => note(e.message));
+  $('me-panel').addEventListener('toggle', e => { note(''); if (e.newState === 'open') load(); });
+  $('me-form').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    doing(call('PUT', '/account', { name: f.name.value, avatar: f.avatar.value }).then(me), 'บันทึกแล้ว');
+  };
+  $('pw-form').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    doing(call('POST', '/account/password', { old: f.old.value, new: f.new.value }).then(() => { e.target.reset(); load(); relogin(); }), 'เปลี่ยนรหัสแล้ว เครื่องอื่นต้องเข้าใหม่');
+  };
+  $('others').onclick = () => doing(call('POST', '/account/logout-others').then(me), 'ให้เครื่องอื่นออกหมดแล้ว');
+  $('logout').onclick = () => call('POST', '/logout').then(() => location.reload(), e => note(e.message));
+  return { load };
+}
+
+export function drawBell(bell) {
+  $('count').hidden = !bell.unread;
+  $('count').textContent = bell.unread > 9 ? '9+' : bell.unread;
+  $('bell').setAttribute('aria-label', bell.unread ? `แจ้งเตือนใหม่ ${bell.unread} เรื่อง` : 'แจ้งเตือน');
+  if (latest !== null && bell.latest > latest) {
+    $('bell').classList.remove('ring'); void $('bell').offsetWidth; $('bell').classList.add('ring');
+  }
+  latest = bell.latest;
+}

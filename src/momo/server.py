@@ -29,6 +29,7 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 DONE = re.compile(r"^\[[^<]*\]: Done \([\d.,]+s\)!")
 STOPPING = re.compile(r"^\[[^<]*\]: Stopping server")
 BROKEN = re.compile(r"^\[[^<]*\]: (Encountered an unexpected exception|This crash report has been saved|\*+ FAILED TO BIND)")
+VISIT = re.compile(r"^\[[^<]*\]: (\w{1,16}) (joined|left) the game$")
 RUNNING = ("starting", "online", "stopping")
 
 
@@ -56,9 +57,11 @@ def spawn(argv: list[str], cwd: Path, out) -> subprocess.Popen:
 
 
 class Server:
-    def __init__(self, record: dict, folder: Path, argv, on_change=lambda: None, on_lines=lambda sid, lines: None):
+    def __init__(self, record: dict, folder: Path, argv, on_change=lambda: None, on_lines=lambda sid, lines: None,
+                 on_event=lambda sid, kind, text: None):
         self.record, self.folder, self.argv = record, folder, argv
-        self.on_change, self.on_lines = on_change, on_lines
+        self.on_change, self.on_lines, self.on_event = on_change, on_lines, on_event
+        self._quiet = False
         self.state, self.reason = "offline", ""
         self.lines: deque[str] = deque(maxlen=500)
         self.players = {"online": 0, "max": 0}
@@ -81,9 +84,9 @@ class Server:
         return self.state in RUNNING
 
     def view(self) -> dict:
-        keep = ("id", "name", "kind", "version", "java", "ram_mb", "port")
+        keep = ("id", "name", "kind", "version", "java", "ram_mb", "ram_min_mb", "port")
         overdue = self.stop_since is not None and time.monotonic() - self.stop_since > OVERDUE_SECONDS
-        return {k: self.record[k] for k in keep} | {
+        return {k: self.record.get(k) for k in keep} | {
             "state": self.state, "reason": self.reason, "players": self.players,
             "mem_mb": self.mem_mb, "overdue": overdue}
 
@@ -128,7 +131,12 @@ class Server:
             return False
         self._proc = proc
         self._set("starting")
-        self._read()
+        self._quiet = True  # old news: it happened before this Momo opened
+        before = -1
+        while self._offset != before:
+            before = self._offset
+            self._read()
+        self._quiet = False
         self._task = asyncio.create_task(self._watch())
         return True
 
@@ -174,6 +182,13 @@ class Server:
         if self._task:
             await asyncio.shield(self._task)
 
+    def set_ram(self, low: int, high: int) -> None:
+        if self.running:
+            raise ServerError("ปิดเซิร์ฟก่อน แล้วค่อยเปลี่ยน RAM")
+        self.record.update(ram_min_mb=low, ram_mb=high)
+        write_json(self.folder / "momo.json", self.record)
+        self.on_change()
+
     def forget(self) -> None:
         """Stop watching without touching the server."""
         if self._task:
@@ -188,6 +203,10 @@ class Server:
     def _set(self, state: str, reason: str = "") -> None:
         self.state, self.reason = state, reason
         self.on_change()
+
+    def _tell(self, kind: str, text: str) -> None:
+        if not self._quiet:
+            self.on_event(self.id, kind, text)
 
     def _show(self, lines: list[str]) -> None:
         self.lines.extend(lines)
@@ -233,8 +252,13 @@ class Server:
                 if self.state in ("starting", "online"):
                     self.stop_since = time.monotonic()
                     self._set("stopping")
+                    self._tell("stopped", f"{self.record['name']} ถูกสั่งปิดจากในเกม")
             elif DONE.match(line) and self.state == "starting":
                 self._set("online")
+                self._tell("online", f"{self.record['name']} เปิดแล้ว เข้าเล่นได้เลย")
+            elif visit := VISIT.match(line):
+                who, what = visit.groups()
+                self._tell(what, f"{who} {'เข้ามาใน' if what == 'joined' else 'ออกจาก'} {self.record['name']}")
         if lines:
             self._show(lines)
 
@@ -256,8 +280,12 @@ class Server:
         self._ended(clean=(self.state == "stopping" or self._saw_stop) and not self._saw_break)
 
     async def _watch_stats(self) -> None:
+        warned = False
         while True:
             await self._stats()
+            if self.view()["overdue"] and not warned:
+                warned = True
+                self._tell("overdue", f"{self.record['name']} ปิดนานผิดปกติ ยังรอเซฟอยู่")
             await asyncio.sleep(STATS_EVERY)
 
     async def _watch_console(self) -> None:
@@ -279,6 +307,8 @@ class Server:
         self._popen = self._proc = None
         (self.folder / "run.json").unlink(missing_ok=True)
         self.players, self.mem_mb, self.stop_since = {"online": 0, "max": 0}, 0, None
+        if not clean:
+            self._tell("crashed", f"{self.record['name']} ล่ม ลองดู console")
         again, self._again = self._again, False
         self._set("offline" if clean else "crashed", "" if clean else "เซิร์ฟหยุดเองกะทันหัน ดูบรรทัดท้ายๆ ใน console")
         if again and clean:

@@ -164,3 +164,21 @@ def test_adopt_ignores_a_reused_pid(make):
 def test_chat_cannot_fake_the_ready_line():
     assert DONE.match('[12:00:00] [Server thread/INFO] [minecraft/DedicatedServer]: Done (3.21s)! For help, type "help"')
     assert not DONE.match("[12:00:00] [Server thread/INFO]: <Bob> x]: Done (3.21s)!")
+
+
+def test_events(make):
+    async def go():
+        s, told = make(), []
+        s.on_event = lambda sid, kind, text: told.append(kind)
+        s.start()
+        await until(s, "online")
+        s._write("die")
+        await until(s, "crashed")
+        assert told == ["online", "crashed"]
+        (s.folder / "console.log").write_text(
+            "[1:1:1] [Server thread/INFO]: Kumo joined the game\n[1:1:1] [Server thread/INFO]: <Bob> Kumo left the game\n"
+            "[1:1:1] [Server thread/INFO]: Kumo left the game\n")
+        s._reset_tail()
+        s._read()
+        assert told[2:] == ["joined", "left"]
+    run(go())

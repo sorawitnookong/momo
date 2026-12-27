@@ -7,7 +7,7 @@ def test_round_trip(tmp_path):
     a = Auth(tmp_path / "auth.json")
     assert not a.is_set
     a.set_password("correct horse")
-    assert "correct horse" not in (tmp_path / "auth.json").read_text()
+    assert "correct horse" not in (tmp_path / "auth.json").read_text(encoding="utf-8")
     b = Auth(tmp_path / "auth.json")
     token = b.login("correct horse", "x")
     assert b.valid(token) and not b.valid("nope") and not b.valid(None)

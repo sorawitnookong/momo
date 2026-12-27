@@ -22,6 +22,7 @@
     <img src="icon.svg" alt="" width="96" height="96">
     <h1>Momo</h1>
     <p id="gate-text"></p>
+    <label id="gate-name">ชื่อของคุณ<input id="owner" maxlength="40" autocomplete="nickname"></label>
     <label for="password">รหัสผ่าน</label>
     <input id="password" type="password" required maxlength="200">
     <p class="error" id="gate-error" role="alert"></p>
@@ -31,18 +32,21 @@
 
 <div class="world" id="world" hidden>
   <aside class="wall">
-    <div class="brand"><img src="icon.svg" alt="" width="44" height="44"><b>Momo</b></div>
+    <button class="brand" data-view="home" aria-label="Momo กลับหน้าบ้าน"><img src="icon.svg" alt="" width="44" height="44"><b>Momo</b></button>
     <nav aria-label="เมนูหลัก">
       <button data-view="home">บ้าน</button>
       <button data-view="create">สร้างเซิร์ฟใหม่</button>
-      <button id="logout">ออกจากระบบ</button>
     </nav>
   </aside>
 
   <main class="main">
     <section class="scene" id="scene" aria-label="เซิร์ฟเวอร์ทั้งหมด">
       <svg class="hill" viewBox="0 0 800 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 120V70H90V46H210V28H330V58H450V80H560V52H680V34H800V120Z" fill="#ffc3d6"/></svg>
-      <div class="top"><h1>บ้านของพวกเรา</h1><button class="btn" id="motion"></button></div>
+      <div class="top"><h1 id="title">บ้านของพวกเรา</h1></div>
+      <div class="signs">
+        <button class="hang" id="bell" popovertarget="bell-panel"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 6h8v4h6v6h4v16h4v6H6v-6h4V16h4v-6h6z" fill="#ffd76e"/><path d="M6 34h36v4H6z" fill="#e0a83c"/><path d="M19 40h10v5H19z" fill="#45206f"/><path d="M16 16h4v12h-4z" fill="#fff3c4"/></svg><span class="count" id="count" hidden></span></button>
+        <button class="hang plate" id="me" popovertarget="me-panel"><span class="avatar" id="me-pic"></span><span id="me-name"></span></button>
+      </div>
       <svg class="melly" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" fill="#fff" fill-opacity=".5" stroke="#b58cf5" stroke-width="4"/><path d="M22 38q5-14 18-19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="36" cy="54" r="5" fill="#45206f"/><circle cx="64" cy="54" r="5" fill="#45206f"/><path d="M43 65q7 7 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/></svg>
       <div class="street" id="street"><div class="houses" id="houses"></div>
         <div class="say" id="say" role="status"></div>
@@ -54,7 +58,8 @@
             <g class="face f-scared"><circle cx="35" cy="50" r="8" fill="#fff"/><circle cx="65" cy="50" r="8" fill="#fff"/><circle cx="35" cy="50" r="1.5"/><circle cx="65" cy="50" r="1.5"/><ellipse cx="50" cy="70" rx="5" ry="6" fill="#45206f"/></g>
           </g></g></svg></button>
       </div>
-      <div class="stacks"><div class="stack" id="cpu"></div><div class="stack" id="ram"></div></div>
+      <div class="stacks"><div class="stack" id="cpu"></div><div class="stack" id="ram"></div>
+        <button class="chest" id="chest" popovertarget="disk-panel"><b id="disk-free"></b><svg viewBox="0 0 72 60" aria-hidden="true"><path d="M4 8h64v18H4z" fill="#d98aa6"/><path d="M4 26h64v32H4z" fill="#fff1f5"/><rect id="disk-fill" x="8" width="56" fill="#ff9dbd"/><path d="M4 8h64v50H4zM4 26h64" fill="none" stroke="#a8567a" stroke-width="4"/><path d="M31 20h10v14H31z" fill="#ffd76e" stroke="#a8567a" stroke-width="2"/></svg><span id="disk-name"></span></button></div>
     </section>
 
     <section class="under">
@@ -64,18 +69,27 @@
         <div id="detail" hidden>
           <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
           <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
-          <div id="console">
-            <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
-            <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
+          <div id="rooms">
+            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button></div>
+            <div id="console" role="tabpanel" aria-labelledby="tab-console">
+              <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
+              <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
+            </div>
+            <div id="mods" role="tabpanel" aria-labelledby="tab-mods" hidden>
+              <label class="drop" id="drop"><input type="file" id="files" accept=".jar" multiple class="sr"><b id="drop-text"></b><span>ลากไฟล์ .jar มาวาง หรือกดเลือกไฟล์</span></label>
+              <p class="hint" id="mods-hint"></p>
+              <ul class="shelf" id="shelf"></ul>
+            </div>
+            <form id="ram-room" role="tabpanel" aria-labelledby="tab-ram" hidden><div id="ram-edit"></div><div class="row"><button class="btn go">บันทึก RAM</button></div></form>
           </div>
         </div>
       </div>
       <form id="create" class="create" hidden>
-        <h2>สร้างเซิร์ฟใหม่</h2>
-        <label>ชื่อเซิร์ฟ<input name="name" required maxlength="40"></label>
-        <label>เวอร์ชัน Minecraft (Vanilla)<select name="version" required></select></label>
-        <label>RAM<select name="ram_mb"></select><small id="ram-note"></small></label>
-        <label>Port<input name="port" type="number" min="1024" max="65535" value="25565" required></label>
+        <fieldset><legend>อยากได้บ้านแบบไหน</legend><div class="kinds" id="kinds"></div></fieldset>
+        <fieldset><legend>Minecraft เวอร์ชันไหน</legend><div class="blocks" id="versions"></div></fieldset>
+        <fieldset><legend>ให้ RAM เท่าไหร่</legend><div id="ram-new"></div></fieldset>
+        <div class="pair"><label>ชื่อเซิร์ฟ<input name="name" required maxlength="40"></label>
+        <label>Port<input name="port" type="number" min="1024" max="65535" value="25565" required></label></div>
         <label class="check"><input name="eula" type="checkbox" required><span>ยอมรับ <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">Minecraft EULA</a></span></label>
         <p class="error" id="create-error" role="alert"></p>
         <div class="row"><button class="btn go">สร้างเลย</button><button type="button" class="btn" data-view="home">ยกเลิก</button></div>
@@ -84,6 +98,16 @@
   </main>
 </div>
 
+<div popover id="bell-panel" class="panel" aria-label="การแจ้งเตือน"><div class="panel-head"><h2>แจ้งเตือน</h2><button class="btn small" id="bell-clear">ล้างทั้งหมด</button></div><ul class="news" id="news"></ul></div>
+<div popover id="disk-panel" class="panel" aria-label="พื้นที่เก็บข้อมูล"><h2>พื้นที่เก็บข้อมูล</h2><ul class="drives" id="drives"></ul></div>
+<div popover id="me-panel" class="panel" aria-label="บัญชี Momo"><h2>บัญชี Momo</h2>
+  <form id="me-form"><fieldset class="faces"><legend>รูป</legend><div id="faces"></div></fieldset><label>ชื่อ<input name="name" required maxlength="40"></label><button class="btn go">บันทึก</button></form>
+  <p class="facts" id="me-facts"></p>
+  <details><summary>เปลี่ยนรหัสผ่าน</summary><form id="pw-form"><label>รหัสเดิม<input name="old" type="password" required autocomplete="current-password"></label><label>รหัสใหม่ อย่างน้อย 8 ตัว<input name="new" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn">เปลี่ยนรหัส</button></form></details>
+  <p class="error" id="me-note" role="status"></p>
+  <div class="row"><button class="btn small" id="motion"></button><button class="btn small" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button></div>
+</div>
+<dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ไม่ลบ</button><button class="btn halt" value="yes">ลบเลย</button></div></form></dialog>
 <dialog id="kill"><form method="dialog"><h2>บังคับปิดเซิร์ฟ?</h2><p>แมพส่วนที่ยังไม่ได้เซฟจะหาย และอาจทำให้แมพเสียได้ ใช้เมื่อเซิร์ฟค้างจริงๆ เท่านั้น</p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no">ไม่ปิด รอต่อ</button><button class="btn halt" value="yes" id="kill-yes" disabled>บังคับปิด</button></div></form></dialog>
 <script type="module" src="app.js"></script>
 </body>

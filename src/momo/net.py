@@ -10,13 +10,24 @@ class DownloadError(Exception):
     pass
 
 
-async def get_json(client: httpx.AsyncClient, url: str):
+async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
     try:
         r = await client.get(url)
         r.raise_for_status()
-        return r.json()
-    except (httpx.HTTPError, ValueError) as e:
+        return r
+    except httpx.HTTPError as e:
         raise DownloadError(f"ติดต่อ {httpx.URL(url).host} ไม่ได้") from e
+
+
+async def get_text(client, url: str) -> str:
+    return (await _get(client, url)).text
+
+
+async def get_json(client, url: str):
+    try:
+        return (await _get(client, url)).json()
+    except ValueError as e:
+        raise DownloadError(f"{httpx.URL(url).host} ตอบกลับมาแปลกๆ ลองใหม่อีกครั้ง") from e
 
 
 async def download(client, url: str, dest: Path, algo=None, digest=None, progress=None) -> None:

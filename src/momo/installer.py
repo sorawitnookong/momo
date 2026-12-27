@@ -1,20 +1,30 @@
 """Builds a new server in a staging folder, then moves it into place."""
 
+import asyncio
+import contextlib
+import logging
 import secrets
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import catalog, java
 from .config import write_json
-from .net import download
+from .net import DownloadError, download
+
+log = logging.getLogger(__name__)
+INSTALL_SECONDS = 15 * 60
+LABELS = {"forge": "Forge", "neoforge": "NeoForge"}
 
 
 @dataclass(frozen=True)
 class Spec:
     name: str
+    kind: str
     version: str
+    ram_min_mb: int
     ram_mb: int
     port: int
 
@@ -29,20 +39,56 @@ def properties(values: dict) -> str:
     return "".join(f"{k}={esc(v)}\n" for k, v in values.items())
 
 
+async def run_installer(exe: Path, files: Path, label: str, progress) -> list[str]:
+    """Forge and NeoForge put a server together themselves. Returns how to start it."""
+    flags = subprocess.CREATE_NO_WINDOW
+    with open(files.parent / "install.log", "wb") as out:
+        p = await asyncio.create_subprocess_exec(
+            str(exe), "-jar", "installer.jar", "--installServer", cwd=files, stdin=subprocess.DEVNULL,
+            stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+        try:
+            async with asyncio.timeout(INSTALL_SECONDS):
+                amount = 0.6
+                while p.returncode is None:
+                    progress(f"ประกอบ {label}", amount)
+                    amount += (0.97 - amount) * 0.03  # no real numbers to go by, so slow down towards the end
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(asyncio.shield(p.wait()), 1)
+        except TimeoutError as e:
+            raise DownloadError(f"ประกอบ {label} นานเกินไป ลองใหม่อีกครั้ง") from e
+        finally:
+            if p.returncode is None:
+                p.kill()
+                await p.wait()
+    args = next(files.glob("libraries/**/win_args.txt"), None)
+    if p.returncode or not args:
+        tail = (files.parent / "install.log").read_text("utf-8", "replace")[-3000:]
+        log.warning("%s installer ended with %s:\n%s", label, p.returncode, tail)
+        raise DownloadError(f"ประกอบ {label} ไม่สำเร็จ ลองใหม่อีกครั้ง")
+    for junk in ("installer.jar", "installer.jar.log", "run.bat", "run.sh", "user_jvm_args.txt"):
+        (files / junk).unlink(missing_ok=True)
+    return ["@" + args.relative_to(files).as_posix(), "nogui"]
+
+
 async def install(client, spec: Spec, sid: str, rcon_port: int, home: Path, progress) -> dict:
     staging, final = home / "staging" / sid, home / "servers" / sid
     files = staging / "files"
     try:
         progress("หาเวอร์ชัน", 0.0)
-        build = await catalog.resolve(client, spec.version)
-        await java.ensure(client, build.java_major, home / "java",
-                          lambda p: progress(f"โหลด Java {build.java_major}", 0.05 + p * 0.45))
-        await download(client, build.url, files / "server.jar", "sha1", build.sha1,
-                       lambda p: progress("โหลดตัวเซิร์ฟ", 0.5 + p * 0.45))
+        build = await catalog.resolve(client, spec.kind, spec.version)
+        exe = await java.ensure(client, build.java_major, home / "java",
+                                lambda p: progress(f"โหลด Java {build.java_major}", 0.05 + p * 0.45))
+        jar, share = ("installer.jar", 0.1) if build.installer else ("server.jar", 0.45)
+        progress("โหลดตัวเซิร์ฟ", 0.5)
+        await download(client, build.url, files / jar, build.algo, build.digest,
+                       lambda p: progress("โหลดตัวเซิร์ฟ", 0.5 + p * share))
+        launch = ["-jar", "server.jar", "nogui"]
+        if build.installer:
+            launch = await run_installer(exe, files, LABELS[spec.kind], progress)
         record = {
-            "id": sid, "name": spec.name, "kind": "vanilla", "version": spec.version,
-            "java": build.java_major, "ram_mb": spec.ram_mb, "port": spec.port,
-            "rcon_port": rcon_port, "rcon_password": secrets.token_hex(24), "created": time.time(),
+            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version,
+            "java": build.java_major, "ram_min_mb": spec.ram_min_mb, "ram_mb": spec.ram_mb, "port": spec.port,
+            "rcon_port": rcon_port, "rcon_password": secrets.token_hex(24), "created": time.time(), "launch": launch,
         }
         (files / "eula.txt").write_text("eula=true\n", encoding="ascii")
         (files / "server.properties").write_text(properties({

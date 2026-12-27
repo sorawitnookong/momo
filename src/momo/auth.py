@@ -1,4 +1,4 @@
-"""One password, in-memory sessions, and a brake on guessing."""
+"""Momo's one account: its password, its profile, and who is signed in."""
 
 import hashlib
 import hmac
@@ -11,6 +11,8 @@ from .config import read_json, write_json
 MAX_TRIES = 5
 LOCK_SECONDS = 60
 SESSION_SECONDS = 7 * 24 * 3600
+AVATARS = ("momo", "kumo", "melly")
+PROFILE = {"name": "เจ้าของบ้าน", "avatar": "momo", "last": None, "previous": None}
 
 
 class TooManyTries(Exception):
@@ -33,13 +35,16 @@ class Auth:
     def is_set(self) -> bool:
         return self.saved is not None
 
+    def _save(self, **changes) -> None:
+        self.saved = PROFILE | (self.saved or {}) | changes
+        write_json(self.path, self.saved)
+
     def set_password(self, password: str) -> None:
         salt = secrets.token_bytes(16)
-        self.saved = {"salt": salt.hex(), "hash": _hash(password, salt).hex()}
-        write_json(self.path, self.saved)
+        self._save(salt=salt.hex(), hash=_hash(password, salt).hex())
         self.sessions.clear()
 
-    def login(self, password: str, ip: str) -> str | None:
+    def check(self, password: str, ip: str) -> bool:
         count, since = self.tries.get(ip, (0, 0.0))
         if count and self.clock() - since >= LOCK_SECONDS:
             count = 0
@@ -48,15 +53,21 @@ class Auth:
         good = self.is_set and hmac.compare_digest(
             _hash(password, bytes.fromhex(self.saved["salt"])), bytes.fromhex(self.saved["hash"])
         )
-        if not good:
+        if good:
+            self.tries.pop(ip, None)
+        else:
             self.tries[ip] = (count + 1, self.clock())
-            return None
-        self.tries.pop(ip, None)
-        return self.open_session()
+        return good
 
-    def open_session(self) -> str:
+    def login(self, password: str, ip: str) -> str | None:
+        return self.open_session(ip) if self.check(password, ip) else None
+
+    def open_session(self, ip: str) -> str:
+        now = self.clock()
+        self.sessions = {t: end for t, end in self.sessions.items() if end > now}
         token = secrets.token_urlsafe(32)
-        self.sessions[token] = self.clock() + SESSION_SECONDS
+        self.sessions[token] = now + SESSION_SECONDS
+        self._save(previous=self.saved.get("last"), last={"at": time.time(), "ip": ip})
         return token
 
     def valid(self, token: str | None) -> bool:
@@ -64,3 +75,14 @@ class Auth:
 
     def logout(self, token: str | None) -> None:
         self.sessions.pop(token, None)
+
+    def logout_others(self, token: str) -> None:
+        self.sessions = {t: end for t, end in self.sessions.items() if t == token}
+
+    def profile(self) -> dict:
+        now = self.clock()
+        view = {k: (self.saved or {}).get(k, v) for k, v in PROFILE.items() if k != "last"}
+        return view | {"sessions": sum(end > now for end in self.sessions.values())}
+
+    def set_profile(self, name: str, avatar: str) -> None:
+        self._save(name=name, avatar=avatar)

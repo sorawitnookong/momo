@@ -4,18 +4,19 @@ import asyncio
 import contextlib
 import time
 from pathlib import Path
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
-from . import __version__, catalog
+from . import __version__, catalog, mods
 from .access import AccessMiddleware, is_loopback
-from .auth import Auth, TooManyTries
+from .auth import AVATARS, Auth, TooManyTries
 from .installer import Spec
-from .manager import Manager, host_stats
+from .manager import Manager, disks, host_stats
 from .net import DownloadError
 from .server import ServerError
 
@@ -27,21 +28,51 @@ class Password(BaseModel):
     password: str = Field(max_length=200)
 
 
-class NewServer(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-    version: str = Field(max_length=20)
+def tidy_name(v: str) -> str:
+    v = " ".join(v.split())
+    if not v or not v.isprintable():
+        raise ValueError("bad name")
+    return v
+
+
+Name = Annotated[str, Field(min_length=1, max_length=40), AfterValidator(tidy_name)]
+
+
+class Setup(Password):
+    name: Name = "เจ้าของบ้าน"
+
+
+class Profile(BaseModel):
+    name: Name
+    avatar: Literal[AVATARS]
+
+
+class NewPassword(BaseModel):
+    old: str = Field(max_length=200)
+    new: str = Field(max_length=200)
+
+
+class Seen(BaseModel):
+    upto: int
+
+
+class Ram(BaseModel):
+    ram_min_mb: int = Field(ge=512)
     ram_mb: int = Field(ge=1024)
+
+    @model_validator(mode="after")
+    def in_order(self):
+        if self.ram_min_mb > self.ram_mb:
+            raise ValueError("min above max")
+        return self
+
+
+class NewServer(Ram):
+    name: Name
+    kind: Literal[catalog.KINDS]
+    version: str = Field(max_length=20)
     port: int = Field(ge=1024, le=65535)
     eula: bool
-
-    @field_validator("name")
-    @classmethod
-    def tidy(cls, v: str) -> str:
-        v = " ".join(v.split())
-        if not v or not v.isprintable():
-            raise ValueError("bad name")
-        return v
-
 
 class Command(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
@@ -78,11 +109,16 @@ class Hub:
 
 def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     auth, hub = Auth(home / "auth.json"), Hub()
-    cache: dict = {"at": -1e9, "list": []}
+    cache: dict[str, tuple[float, list[str]]] = {}
+    drives: dict = {"at": -1e9, "list": []}
 
     def snapshot() -> dict:
         servers = [{k: v for k, v in s.items() if k != "rcon_port"} for s in app.state.manager.view()]
-        return {"type": "state", "servers": servers, "host": host_stats()}
+        bell = app.state.manager.notices
+        if time.monotonic() - drives["at"] > 30:
+            drives.update(at=time.monotonic(), list=disks(home))
+        return {"type": "state", "servers": servers, "host": host_stats() | {"disks": drives["list"]},
+                "bell": {"unread": bell.unread, "latest": bell.latest}}
 
     async def beat():
         while True:
@@ -117,6 +153,14 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
             raise HTTPException(401, "ต้องเข้าสู่ระบบก่อน")
         return request.app.state.manager
 
+    def long_enough(password: str) -> None:
+        if len(password) < 8:
+            raise HTTPException(422, "รหัสต้องยาวอย่างน้อย 8 ตัว")
+
+    def fits(ram_mb: int) -> None:
+        if ram_mb > host_stats()["ram_mb"] - 1024:
+            raise HTTPException(422, "RAM มากเกินไป ต้องเหลือให้เครื่องอย่างน้อย 1 GB")
+
     def remember(response: Response, token: str) -> dict:
         response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=7 * 24 * 3600)
         return {"ok": True}
@@ -145,15 +189,15 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
                 "can_setup": is_loopback(request.client.host)}
 
     @app.post("/api/setup")
-    def setup(body: Password, request: Request, response: Response):
+    def setup(body: Setup, request: Request, response: Response):
         if auth.is_set:
             raise HTTPException(409, "ตั้งรหัสไปแล้ว")
         if not is_loopback(request.client.host):
             raise HTTPException(403, "ตั้งรหัสครั้งแรกได้จากเครื่องที่เปิด Momo เท่านั้น")
-        if len(body.password) < 8:
-            raise HTTPException(422, "รหัสต้องยาวอย่างน้อย 8 ตัว")
+        long_enough(body.password)
         auth.set_password(body.password)
-        return remember(response, auth.open_session())
+        auth.set_profile(body.name, AVATARS[0])
+        return remember(response, auth.open_session(request.client.host))
 
     @app.post("/api/login")
     def login(body: Password, request: Request, response: Response):
@@ -171,19 +215,64 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         response.delete_cookie(COOKIE)
         return {"ok": True}
 
+    @app.get("/api/account")
+    def account(_: Manager = Depends(signed_in)):
+        return auth.profile()
+
+    @app.put("/api/account")
+    def edit_account(body: Profile, _: Manager = Depends(signed_in)):
+        auth.set_profile(body.name, body.avatar)
+        return auth.profile()
+
+    @app.post("/api/account/password")
+    def change_password(body: NewPassword, request: Request, response: Response, _: Manager = Depends(signed_in)):
+        long_enough(body.new)
+        try:
+            good = auth.check(body.old, request.client.host)
+        except TooManyTries:
+            raise HTTPException(429, "ลองผิดหลายครั้งเกินไป รอ 1 นาทีแล้วลองใหม่") from None
+        if not good:
+            raise HTTPException(422, "รหัสเดิมไม่ถูก")
+        auth.set_password(body.new)  # signs every device out, then this one back in
+        return remember(response, auth.open_session(request.client.host))
+
+    @app.post("/api/account/logout-others")
+    def logout_others(request: Request, _: Manager = Depends(signed_in)):
+        auth.logout_others(request.cookies[COOKIE])
+        return auth.profile()
+
+    @app.get("/api/notices")
+    async def notices(m: Manager = Depends(signed_in)):
+        return m.notices.view()
+
+    @app.post("/api/notices/seen")
+    async def seen(body: Seen, m: Manager = Depends(signed_in)):
+        m.notices.mark_seen(body.upto)
+        return {"ok": True}
+
+    @app.delete("/api/notices")
+    async def clear_notices(m: Manager = Depends(signed_in)):
+        m.notices.clear()
+        return {"ok": True}
+
     @app.get("/api/versions")
-    async def versions(m: Manager = Depends(signed_in)):
-        if time.monotonic() - cache["at"] > 600:
-            cache.update(list=await catalog.versions(m.client), at=time.monotonic())
-        return cache["list"]
+    async def versions(kind: Literal[catalog.KINDS], m: Manager = Depends(signed_in)):
+        if kind not in cache or time.monotonic() - cache[kind][0] > 600:
+            cache[kind] = (time.monotonic(), await catalog.versions(m.client, kind))
+        return cache[kind][1]
 
     @app.post("/api/servers")
     async def create(body: NewServer, m: Manager = Depends(signed_in)):
         if not body.eula:
             raise HTTPException(422, "ต้องยอมรับ Minecraft EULA ก่อน")
-        if body.ram_mb > host_stats()["ram_mb"] - 1024:
-            raise HTTPException(422, "RAM มากเกินไป ต้องเหลือให้เครื่องอย่างน้อย 1 GB")
-        return {"id": m.create(Spec(body.name, body.version, body.ram_mb, body.port))}
+        fits(body.ram_mb)
+        return {"id": m.create(Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port))}
+
+    @app.put("/api/servers/{sid}/ram")
+    async def set_ram(sid: str, body: Ram, m: Manager = Depends(signed_in)):
+        fits(body.ram_mb)
+        m.get(sid).set_ram(body.ram_min_mb, body.ram_mb)
+        return {"ok": True}
 
     @app.delete("/api/servers/{sid}")
     async def dismiss(sid: str, m: Manager = Depends(signed_in)):
@@ -221,6 +310,25 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     async def command(sid: str, body: Command, m: Manager = Depends(signed_in)):
         await m.get(sid).command(body.command)
         return {"ok": True}
+
+    @app.get("/api/servers/{sid}/mods")
+    async def list_mods(sid: str, m: Manager = Depends(signed_in)):
+        return mods.listing(m.get(sid))
+
+    @app.put("/api/servers/{sid}/mods/{name}")
+    async def add_mod(sid: str, name: str, request: Request, m: Manager = Depends(signed_in)):
+        await mods.add(m.get(sid), name, request.stream())
+        return mods.listing(m.get(sid))
+
+    @app.post("/api/servers/{sid}/mods/{name}/toggle")
+    async def toggle_mod(sid: str, name: str, m: Manager = Depends(signed_in)):
+        mods.toggle(m.get(sid), name)
+        return mods.listing(m.get(sid))
+
+    @app.delete("/api/servers/{sid}/mods/{name}")
+    async def remove_mod(sid: str, name: str, m: Manager = Depends(signed_in)):
+        mods.remove(m.get(sid), name)
+        return mods.listing(m.get(sid))
 
     @app.websocket("/api/ws")
     async def live(ws: WebSocket):

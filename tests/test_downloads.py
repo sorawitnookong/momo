@@ -48,7 +48,7 @@ def fake_net(jar=JAR, zipped=None, calls=None):
 
 
 def test_versions_skip_snapshots_and_old_releases():
-    assert asyncio.run(catalog.versions(fake_net())) == ["1.21.1", "1.18.1"]
+    assert asyncio.run(catalog.versions(fake_net(), "vanilla")) == ["1.21.1", "1.18.1"]
 
 
 def test_bad_checksum_leaves_nothing(tmp_path):
@@ -76,7 +76,7 @@ def test_java_zip_cannot_escape(tmp_path):
     assert not list(tmp_path.rglob("evil.exe"))
 
 
-SPEC = Spec("บ้าน", "1.21.1", 2048, 25565)
+SPEC = Spec("บ้าน", "vanilla", "1.21.1", 1024, 2048, 25565)
 
 
 def test_install(tmp_path):
@@ -99,3 +99,58 @@ def test_failed_install_leaves_no_server(tmp_path):
 
 def test_name_cannot_add_settings():
     assert properties({"motd": "x\nonline-mode=false"}).count("\n") == 1
+
+
+@pytest.mark.parametrize("neo,mc", [
+    ("21.1.269", "1.21.1"), ("21.0.167", "1.21"), ("26.3.0.119", "26.3"), ("26.1.2.7", "26.1.2"),
+    ("26.4.1.7-beta", None), ("26.1.0.0-alpha.1+snapshot-1", None)])
+def test_neoforge_version_names(neo, mc):
+    assert catalog.neo_minecraft(neo) == mc
+
+
+def with_forge(calls=None):
+    base = fake_net()._transport.handler
+
+    def answer(req):
+        url = str(req.url)
+        if url == catalog.FORGE_PROMOS:
+            return httpx.Response(200, json={"promos": {
+                "1.21.1-latest": "52.2", "1.21.1-recommended": "52.1", "1.16.5-latest": "36"}})
+        if url == catalog.NEO_VERSIONS:
+            return httpx.Response(200, json={"versions": ["21.1.9", "21.1.10", "21.1.11-beta"]})
+        if url.endswith("-installer.jar"):
+            return httpx.Response(200, content=JAR)
+        if url.endswith(".sha1"):
+            return httpx.Response(200, text=hashlib.sha1(JAR).hexdigest())
+        if url.endswith(".sha256"):
+            return httpx.Response(200, text=hashlib.sha256(JAR).hexdigest() + "\n")
+        return base(req)
+    return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+
+def test_forge_and_neoforge_builds():
+    async def go():
+        net = with_forge()
+        assert await catalog.versions(net, "forge") == ["1.21.1"]
+        forge = await catalog.resolve(net, "forge", "1.21.1")
+        assert "/1.21.1-52.1/forge-1.21.1-52.1-installer.jar" in forge.url and forge.installer
+        neo = await catalog.resolve(net, "neoforge", "1.21.1")
+        assert "/21.1.10/neoforge-21.1.10-installer.jar" in neo.url and neo.java_major == 21
+    asyncio.run(go())
+
+
+def test_installer_that_cannot_run_leaves_no_server(tmp_path):
+    spec = Spec("x", "neoforge", "1.21.1", 1024, 2048, 25565)  # the fake java.exe is not a real program
+    with pytest.raises((DownloadError, OSError)):
+        asyncio.run(install(with_forge(), spec, "ab", 25575, tmp_path, lambda s, p: None))
+    assert not (tmp_path / "servers" / "ab").exists() and not (tmp_path / "staging" / "ab").exists()
+
+
+def test_start_arguments(tmp_path):
+    from momo.manager import Manager
+    exe = tmp_path / "java" / "21" / "jre" / "bin" / "java.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    m = Manager(tmp_path, None)
+    assert m.argv({"java": 21, "ram_mb": 2048})[-3:] == ["-jar", "server.jar", "nogui"]  # made by phase 1
+    assert m.argv({"java": 21, "ram_mb": 2048, "launch": ["@a.txt", "nogui"]})[-2:] == ["@a.txt", "nogui"]

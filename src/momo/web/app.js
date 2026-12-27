@@ -1,15 +1,22 @@
-import { drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
+import * as corner from './corner.js';
+import { KINDS } from './houses.js';
+import * as modRoom from './mods.js';
+import { drawKinds, drawVersions, gb, ramPicker } from './picker.js';
+import { drawChest, drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
 
 const $ = id => document.getElementById(id);
 const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้างไม่สำเร็จ', offline: 'ปิดอยู่', starting: 'กำลังเปิด', online: 'ออนไลน์', stopping: 'กำลังเซฟและปิด', crashed: 'ล่ม' };
 const POKES = ['ฮึบ!', 'จั๊กจี้นะ', 'วันนี้ขุดเพชรกันไหม'];
-let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0 } }, selected = null, view = 'home', before = {};
-let chatter = null, retry = null, shownLog = null, lastActs = '';
+let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell: { unread: 0, latest: 0 } }, selected = null, view = 'home', before = {};
+let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
+const draft = { kind: 'neoforge', version: null };
+let newRam = null, editRam = null;
 
 async function call(method, path, body) {
   let r;
   try {
-    r = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    const file = body instanceof Blob;
+    r = await fetch('/api' + path, { method, headers: { 'content-type': file ? 'application/octet-stream' : 'application/json' }, body: file ? body : body && JSON.stringify(body) });
   } catch { throw new Error('ติดต่อ Momo ไม่ได้ ดูว่าโปรแกรมยังเปิดอยู่ไหม'); }
   const data = await r.json().catch(() => ({}));
   if (r.ok) return data;
@@ -18,6 +25,8 @@ async function call(method, path, body) {
 }
 
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; }
+const openMods = modRoom.setup(call, notice);
+const { load: loadMe } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
 const current = () => state.servers.find(s => s.id === selected);
 
 // --- getting in
@@ -27,31 +36,32 @@ async function enter() {
   try { s = await call('GET', '/session'); } catch { return setTimeout(enter, 3000); }
   $('gate').hidden = s.signed_in;
   $('world').hidden = !s.signed_in;
-  if (s.signed_in) return connect();
+  if (s.signed_in) { loadMe(); return connect(); }
   const setup = s.needs_setup;
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
+  $('gate-name').hidden = !setup || !s.can_setup;
   $('gate-go').textContent = setup ? 'ตั้งรหัส' : 'เข้าบ้าน';
   $('gate-go').disabled = $('password').disabled = setup && !s.can_setup;
   $('password').autocomplete = setup ? 'new-password' : 'current-password';
   $('gate-form').onsubmit = async e => {
     e.preventDefault();
     $('gate-error').textContent = '';
-    try { await call('POST', setup ? '/setup' : '/login', { password: $('password').value }); $('password').value = ''; enter(); }
+    try { await call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) }); $('password').value = ''; enter(); }
     catch (err) { $('gate-error').textContent = err.message; }
   };
-  $('password').focus();
+  (setup ? $('owner') : $('password')).focus();
 }
 
 function connect() {
   clearTimeout(retry);
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
+  const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`);
   ws.onopen = () => { notice(''); shownLog = null; };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === 'state') { state = m; draw(); }
     else if (m.id === selected) addLines(m.lines);
   };
-  ws.onclose = () => { if (!$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
+  ws.onclose = () => { if (ws === socket && !$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
 }
 
 // --- console
@@ -106,10 +116,15 @@ function draw() {
   const { servers, host } = state;
   if (!current()) selected = servers[0]?.id ?? null;
   const s = current();
-  drawStreet(servers, selected, x => LABEL[x.state], id => { selected = id; show('home'); });
+  const making = view === 'create';
+  // while choosing, the scene shows the house you'd get
+  drawStreet(making ? [{ id: 'draft', name: 'บ้านใหม่', kind: draft.kind, state: 'draft', players: { online: 0 } }] : servers, making ? 'draft' : selected, x => LABEL[x.state] ?? 'ตัวอย่าง', id => { if (id !== 'draft') { selected = id; show('home'); } });
+  drawChest(host.disks ?? []);
+  corner.drawBell(state.bell);
+  $('title').textContent = making ? 'สร้างบ้านใหม่' : 'บ้านของพวกเรา';
   drawStack('cpu', 'CPU', host.cpu);
   drawStack('ram', 'RAM', host.ram);
-  if (!chatter) drawMomo(...mood(s, host));
+  if (!chatter) drawMomo(...(making ? ['happy', `${KINDS[draft.kind].name}${draft.version ? ' ' + draft.version : ''} ดีไหม`] : mood(s, host)));
   if (s && before[s.id] === 'starting' && s.state === 'online') pulse('hop', 800);
   before = Object.fromEntries(servers.map(x => [x.id, x.state]));
 
@@ -119,12 +134,12 @@ function draw() {
   $('empty').hidden = !!s;
   $('detail').hidden = !s;
   if (!s) return;
-  const making = s.state === 'installing' || s.state === 'failed';
+  const unready = s.state === 'installing' || s.state === 'failed';
   $('name').textContent = s.name;
   $('tag').textContent = LABEL[s.state];
   $('tag').className = 'tag ' + s.state;
-  $('meta').textContent = [`${s.kind === 'vanilla' ? 'Vanilla' : s.kind} ${s.version}`, s.java && `Java ${s.java}`, `port ${s.port}`,
-    s.state === 'online' && `ผู้เล่น ${s.players.online}/${s.players.max}`, s.mem_mb && `ใช้ RAM ${(s.mem_mb / 1024).toFixed(1)}/${s.ram_mb / 1024} GB`].filter(Boolean).join(', ');
+  $('meta').textContent = [`${KINDS[s.kind].name} ${s.version}`, s.java && `Java ${s.java}`, `port ${s.port}`,
+    s.state === 'online' && `ผู้เล่น ${s.players.online}/${s.players.max}`, s.mem_mb && `ใช้ RAM ${(s.mem_mb / 1024).toFixed(1)} GB`, `ตั้ง RAM ${s.ram_min_mb ? gb(s.ram_min_mb) + ' ถึง ' : 'ไม่เกิน '}${gb(s.ram_mb)} GB`].filter(Boolean).join(', ');
   const acts = actions(s), key = s.id + JSON.stringify(acts);
   if (key !== lastActs) {  // rebuilt only on change, so a click or focus is never lost
     lastActs = key;
@@ -135,14 +150,42 @@ function draw() {
       return b;
     }));
   }
-  $('build').hidden = !making;
-  $('console').hidden = making;
+  $('build').hidden = !unready;
+  $('rooms').hidden = unready;
   $('step').textContent = s.reason || s.step || '';
   $('bar').hidden = s.state === 'failed';
   $('bar').value = s.progress ?? 0;
   $('line').disabled = $('command').querySelector('button').disabled = s.state !== 'online';
-  if (!making && shownLog !== s.id) loadLog(s.id);
+  if (unready) return;
+  if (shownLog !== s.id) loadLog(s.id);
+  drawRoom(s);
 }
+
+function drawRoom(s) {
+  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['ram', 'ram-room']]) {
+    $(box).hidden = room !== name;
+    $('tab-' + name).setAttribute('aria-selected', room === name);
+    $('tab-' + name).tabIndex = room === name ? 0 : -1;
+  }
+  $('tab-mods').textContent = s.kind === 'paper' ? 'Plugin' : 'Mod';
+  $('ram-room').querySelector('button').disabled = !['offline', 'crashed'].includes(s.state);
+  $('ram-room').querySelector('button').textContent = ['offline', 'crashed'].includes(s.state) ? 'บันทึก RAM' : 'ปิดเซิร์ฟก่อนถึงจะเปลี่ยนได้';
+  const key = s.id + room;
+  if (key === shownRoom) return;
+  shownRoom = key;
+  if (room === 'mods') openMods(s.id);
+  if (room === 'ram') { editRam ??= ramPicker($('ram-edit'), state.host.ram_mb); editRam.set(s.ram_min_mb, s.ram_mb); }
+  if (room === 'console') $('log').scrollTop = $('log').scrollHeight;
+}
+const tabs = [...document.querySelectorAll('[role=tab]')];
+tabs.forEach((t, i) => {
+  t.onclick = () => { room = t.id.slice(4); draw(); };
+  t.onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.click(); next.focus(); } };
+});
+$('ram-room').onsubmit = async e => {
+  e.preventDefault();
+  try { await call('PUT', `/servers/${selected}/ram`, editRam.get()); notice('บันทึก RAM แล้ว มีผลตอนเปิดเซิร์ฟครั้งหน้า'); } catch (err) { notice(err.message); }
+};
 
 async function run(button, act, id) {
   button.disabled = true;
@@ -167,31 +210,42 @@ function askKill(s) {
 
 // --- creating
 
-async function show(next) {
+async function loadVersions() {
+  const kind = draft.kind;
+  draft.version = null;
+  $('versions').replaceChildren('กำลังหาเวอร์ชัน...');
+  draw();
+  try {
+    const list = await call('GET', '/versions?kind=' + kind);
+    if (kind !== draft.kind) return;  // another house was picked meanwhile
+    draft.version = list.includes(KINDS[kind].pick) ? KINDS[kind].pick : list[0];
+    drawVersions($('versions'), list, draft.version, v => { draft.version = v; draw(); });
+    draw();
+  } catch (e) { if (kind === draft.kind) $('versions').replaceChildren(e.message); }
+}
+
+function show(next) {
+  const fresh = view !== next;
   view = next;
   notice('');
   draw();
-  if (view !== 'create') return;
-  const f = $('create').elements, total = state.host.ram_mb;
+  if (view !== 'create' || !fresh) return;
   $('create-error').textContent = '';
-  const options = [2, 3, 4, 6, 8, 12, 16].filter(g => g * 1024 <= total - 1024);
-  f.ram_mb.replaceChildren(...options.map(g => new Option(`${g} GB`, g * 1024, false, g === 4)));
-  const note = () => { $('ram-note').textContent = f.ram_mb.value > total / 2 ? 'เกินครึ่งของ RAM ในเครื่อง เครื่องอาจหน่วง' : ''; };
-  f.ram_mb.onchange = note; note();
-  f.name.focus();
-  if (f.version.options.length) return;
-  try { f.version.replaceChildren(...(await call('GET', '/versions')).map(v => new Option(v, v, false, v === '1.21.1'))); }
-  catch (e) { $('create-error').textContent = e.message; }
+  drawKinds($('kinds'), draft.kind, k => { draft.kind = k; loadVersions(); });
+  if (!newRam) { newRam = ramPicker($('ram-new'), state.host.ram_mb); newRam.set(2048, Math.min(4096, state.host.ram_mb - 1024)); }
+  loadVersions();
+  scrollTo(0, 0);
 }
 
 $('create').onsubmit = async e => {
   e.preventDefault();
   const f = e.target.elements;
   $('create-error').textContent = '';
+  if (!draft.version) { $('create-error').textContent = 'เลือกเวอร์ชันก่อนนะ'; return; }
   e.submitter.disabled = true;
   try {
-    const { id } = await call('POST', '/servers', { name: f.name.value, version: f.version.value, ram_mb: +f.ram_mb.value, port: +f.port.value, eula: f.eula.checked });
-    e.target.reset();
+    const { id } = await call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, ...newRam.get(), port: +f.port.value, eula: f.eula.checked });
+    f.name.value = ''; f.eula.checked = false;
     selected = id;
     show('home');
   } catch (err) { $('create-error').textContent = err.message; }
@@ -208,7 +262,6 @@ $('command').onsubmit = async e => {
   catch (err) { notice(err.message); }
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
-$('logout').onclick = async () => { try { await call('POST', '/logout'); location.reload(); } catch (e) { notice(e.message); } };
 $('momo').onclick = () => {
   const s = current(), [face] = mood(s, state.host);
   pulse('hop', 800);

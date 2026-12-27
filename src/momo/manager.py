@@ -14,6 +14,7 @@ from . import java
 from .config import read_json
 from .installer import Spec, install
 from .net import DownloadError
+from .notices import Notices
 from .server import Server, ServerError
 
 log = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ def lock(home: Path):
 
 class Manager:
     def __init__(self, home: Path, client: httpx.AsyncClient, on_change=lambda: None, on_lines=lambda sid, lines: None):
+        self.notices = Notices(home / "notices.json", on_change)
         self.home, self.client = home, client
         self.on_change, self.on_lines = on_change, on_lines
         self.servers: dict[str, Server] = {}
@@ -49,8 +51,9 @@ class Manager:
         exe = java.find(r["java"], self.home / "java")
         if not exe:
             raise ServerError(f"ไม่เจอ Java {r['java']} ในโฟลเดอร์ของ Momo")
-        return [str(exe), f"-Xmx{r['ram_mb']}M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-                "-jar", "server.jar", "nogui"]
+        low = [f"-Xms{r['ram_min_mb']}M"] if r.get("ram_min_mb") else []
+        return [str(exe), *low, f"-Xmx{r['ram_mb']}M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+                *r.get("launch", ["-jar", "server.jar", "nogui"])]
 
     def load(self) -> None:
         shutil.rmtree(self.home / "staging", ignore_errors=True)  # installs cut off last time
@@ -61,7 +64,8 @@ class Manager:
                 log.exception("skipped unreadable server %s", path)
 
     def _add(self, record: dict) -> Server:
-        s = Server(record, self.home / "servers" / record["id"], self.argv, self.on_change, self.on_lines)
+        s = Server(record, self.home / "servers" / record["id"], self.argv, self.on_change, self.on_lines,
+                   lambda sid, kind, text: self.notices.add(kind, text, sid))
         self.servers[s.id] = s
         return s
 
@@ -88,8 +92,8 @@ class Manager:
         used |= {i["rcon_port"] for i in self.installs.values()}
         rcon_port = next(p for p in range(25575, 65535) if p not in used)
         self.installs[sid] = {
-            "id": sid, "name": spec.name, "kind": "vanilla", "version": spec.version, "java": None,
-            "ram_mb": spec.ram_mb, "port": spec.port, "rcon_port": rcon_port, "state": "installing",
+            "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version, "java": None,
+            "ram_min_mb": spec.ram_min_mb, "ram_mb": spec.ram_mb, "port": spec.port, "rcon_port": rcon_port, "state": "installing",
             "reason": "", "step": "เตรียมที่ดิน", "progress": 0.0,
             "players": {"online": 0, "max": 0}, "mem_mb": 0, "overdue": False}
         self._tasks[sid] = asyncio.create_task(self._install(sid, spec, rcon_port))
@@ -108,6 +112,7 @@ class Manager:
             record = await install(self.client, spec, sid, rcon_port, self.home, progress)
             del self.installs[sid]
             self._add(record)
+            self.notices.add("ready", f"สร้าง {spec.name} เสร็จแล้ว", sid)
         except (DownloadError, OSError) as e:
             log.warning("install failed: %r", e)
             reason = str(e) if isinstance(e, DownloadError) else "เขียนไฟล์ไม่ได้ เช็กพื้นที่ว่างในเครื่อง"
@@ -116,6 +121,8 @@ class Manager:
             log.exception("install failed")
             info.update(state="failed", reason="สร้างเซิร์ฟไม่สำเร็จ ดูรายละเอียดใน momo.log")
         finally:
+            if info["state"] == "failed":
+                self.notices.add("failed", f"สร้าง {spec.name} ไม่สำเร็จ", sid)
             self._tasks.pop(sid, None)
             self.on_change()
 
@@ -127,8 +134,10 @@ class Manager:
 
     async def close(self) -> None:
         """Ask every server to save and stop. One that won't is left running, never killed."""
-        for t in list(self._tasks.values()):
+        installs = list(self._tasks.values())
+        for t in installs:
             t.cancel()
+        await asyncio.gather(*installs, return_exceptions=True)
         live = [s for s in self.servers.values() if s.running]
         for s in live:
             s._again = False
@@ -138,6 +147,21 @@ class Manager:
             await asyncio.wait([asyncio.create_task(s.wait()) for s in live], timeout=STOP_WAIT)
         for s in live:
             s.forget()
+
+
+def disks(home: Path) -> list[dict]:
+    """Every fixed drive, marking the one Momo's worlds are on."""
+    ours, found = home.resolve().drive.upper(), []
+    for part in psutil.disk_partitions():
+        if "fixed" not in part.opts:
+            continue
+        try:
+            use = psutil.disk_usage(part.mountpoint)
+        except OSError:
+            continue
+        name = part.mountpoint.rstrip("\\").upper()
+        found.append({"name": name, "total": use.total, "free": use.free, "ours": name == ours})
+    return found
 
 
 def host_stats() -> dict:
