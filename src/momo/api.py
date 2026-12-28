@@ -104,6 +104,10 @@ class Kill(BaseModel):
     confirm: str
 
 
+class NewName(BaseModel):
+    name: Name
+
+
 class Hub:
     """Fans live messages out to open pages. A page that can't keep up is dropped and reconnects."""
 
@@ -325,6 +329,30 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         m.get(sid).set_ram(body.ram_min_mb, body.ram_mb)
         return {"ok": True}
 
+    @app.put("/api/servers/{sid}/name")
+    async def rename(sid: str, body: NewName, m: Manager = Depends(signed_in)):
+        m.rename(sid, body.name)
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/remove")
+    async def remove(sid: str, body: Kill, m: Manager = Depends(signed_in)):
+        m.remove(sid, body.confirm)
+        return {"ok": True}
+
+    @app.get("/api/removed")
+    def removed(m: Manager = Depends(signed_in)):
+        return m.removed()
+
+    @app.post("/api/removed/{sid}/restore")
+    async def restore(sid: str, m: Manager = Depends(signed_in)):
+        m.restore(sid)
+        return {"ok": True}
+
+    @app.post("/api/removed/{sid}/purge")
+    def purge(sid: str, body: Kill, m: Manager = Depends(signed_in)):
+        m.purge(sid, body.confirm)
+        return {"ok": True}
+
     @app.delete("/api/servers/{sid}")
     async def dismiss(sid: str, m: Manager = Depends(signed_in)):
         m.dismiss(sid)
@@ -382,8 +410,12 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return mods.listing(m.get(sid))
 
     @app.get("/api/servers/{sid}/files")
-    async def list_files(sid: str, m: Manager = Depends(signed_in)):
-        return files.listing(m.get(sid))
+    def browse_files(sid: str, folder: str = "", m: Manager = Depends(signed_in)):
+        return files.browse(m.get(sid), folder)
+
+    @app.get("/api/servers/{sid}/files/search")
+    def search_files(sid: str, words: str, m: Manager = Depends(signed_in)):
+        return files.search(m.get(sid), words)
 
     @app.get("/api/servers/{sid}/file")
     async def read_file(sid: str, path: str, m: Manager = Depends(signed_in)):
@@ -430,9 +462,11 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
             hub.pages.discard(q)
             for j in jobs:
                 j.cancel()
-            for r in await asyncio.gather(*jobs, return_exceptions=True):
-                if isinstance(r, Exception) and not isinstance(r, (WebSocketDisconnect, RuntimeError)):
-                    raise r
+            await asyncio.wait(jobs)  # unlike gather, passes our own cancelling on as it came
+            for j in jobs:
+                e = None if j.cancelled() else j.exception()
+                if e and not isinstance(e, (WebSocketDisconnect, RuntimeError)):
+                    raise e
 
     app.mount("/", StaticFiles(directory=WEB, html=True))
     return app

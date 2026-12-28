@@ -3,7 +3,7 @@ import { house } from './houses.js';
 
 const $ = id => document.getElementById(id);
 const houses = new Map();
-let stoodAt = null;
+let stoodAt = null, listed = '';
 
 export function drawStreet(servers, selected, label, onPick) {
   for (const [id, el] of houses) if (!servers.some(s => s.id === id)) { el.remove(); houses.delete(id); }
@@ -12,11 +12,15 @@ export function drawStreet(servers, selected, label, onPick) {
     if (!el) {
       el = document.createElement('button');
       el.onclick = () => onPick(s.id);
+      el.append(document.createElement('span'), sign());
       houses.set(s.id, el);
       $('houses').append(el);
     }
     const look = s.kind + (i === 0);
-    if (el.dataset.look !== look) { el.dataset.look = look; el.innerHTML = house(s.kind, i === 0); }
+    if (el.dataset.look !== look) { el.dataset.look = look; el.firstChild.innerHTML = house(s.kind, i === 0); }
+    const [name, now] = el.lastChild.children;
+    if (name.textContent !== s.name) name.textContent = s.name;
+    if (now.textContent !== label(s)) now.textContent = label(s);
     el.className = 'house ' + s.state;
     el.style.setProperty('--built', s.progress ?? 1);
     el.setAttribute('aria-pressed', s.id === selected);
@@ -25,6 +29,32 @@ export function drawStreet(servers, selected, label, onPick) {
   });
   if (stoodAt !== null && stoodAt !== selected) { pulse('walk', 900); houses.get(selected)?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
   stoodAt = selected;
+}
+
+function sign() {  // the name board on the roof
+  const board = document.createElement('span');
+  board.className = 'sign';
+  board.append(document.createElement('b'), document.createElement('small'));
+  return board;
+}
+
+/** Every server by name in the brick wall, for when the street gets long. */
+export function drawList(servers, selected, label, onPick) {
+  const key = JSON.stringify(servers.map(s => [s.id, s.name, s.state]));
+  if (key !== listed) {  // rebuilt only on change, so a click or focus is never lost
+    listed = key;
+    const had = document.activeElement?.closest('#list button')?.dataset.id;
+    $('list').replaceChildren(...servers.map(s => {
+      const b = document.createElement('button'), name = document.createElement('span'), now = document.createElement('small');
+      b.type = 'button'; b.dataset.id = s.id; b.className = s.state; b.title = s.name;
+      name.textContent = s.name; now.textContent = label(s);
+      b.append(name, now);
+      b.onclick = () => onPick(s.id);
+      return b;
+    }));
+    if (had) [...$('list').children].find(b => b.dataset.id === had)?.focus();
+  }
+  for (const b of $('list').children) b.toggleAttribute('aria-current', b.dataset.id === selected);
 }
 
 export function drawMomo(face, text) {

@@ -18,15 +18,23 @@
 </defs></svg>
 
 <section id="gate" class="gate" hidden>
-  <form id="gate-form" class="door-form">
-    <img src="icon.svg" alt="" width="96" height="96">
-    <h1>Momo</h1>
-    <p id="gate-text"></p>
-    <label id="gate-name">ชื่อของคุณ<input id="owner" maxlength="40" autocomplete="nickname"></label>
-    <label for="password">รหัสผ่าน</label>
-    <input id="password" type="password" required maxlength="200">
-    <p class="error" id="gate-error" role="alert"></p>
-    <button class="btn go" id="gate-go"></button>
+  <svg class="gate-hill" viewBox="0 0 800 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 120V70H90V46H210V28H330V58H450V80H560V52H680V34H800V120Z" fill="#ffc3d6"/></svg>
+  <div class="row-houses" id="row-houses" aria-hidden="true"></div>
+  <p class="hello" id="gate-text"></p>
+  <form id="gate-form" class="porch" aria-describedby="gate-text">
+    <div class="roof"><svg viewBox="0 -8 200 110" aria-hidden="true"><path d="M34 28h22v62H34z" fill="#e7a8ba"/><path d="M70 32V14L90 32H110L130 14V50H156V68H180V86H200V102H0V86H20V68H44V50H70Z" fill="#ff9dbd"/><path d="M4 95H196V102H4Z" fill="#ec7fa4"/><g id="gate-cat" transform="translate(79 -8) scale(.42)"></g></svg><h1>Momo</h1></div>
+    <div class="front">
+      <div class="panes" aria-hidden="true"><i></i><i></i></div>
+      <label id="gate-name">ชื่อของคุณ<input id="owner" maxlength="40" autocomplete="nickname"></label>
+      <div class="secret"><label for="password">รหัสผ่าน</label><input id="password" type="password" required maxlength="200" aria-describedby="gate-error"><button type="button" id="peek" aria-pressed="false">ดูรหัส</button></div>
+      <p class="error" id="gate-error" role="alert"></p>
+      <button class="way-in" id="gate-go"></button>
+    </div>
+    <div class="momo guard" id="guard" data-face="happy" aria-hidden="true"><svg viewBox="0 0 100 100"><g class="body"><use href="#block"/>
+      <g fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round">
+        <g class="face f-happy"><circle cx="35" cy="52" r="3" fill="#45206f"/><circle cx="65" cy="52" r="3" fill="#45206f"/><path d="M43 63q7 8 14 0"/></g>
+        <g class="face f-scared"><circle cx="35" cy="50" r="8" fill="#fff"/><circle cx="65" cy="50" r="8" fill="#fff"/><circle cx="35" cy="50" r="1.5"/><circle cx="65" cy="50" r="1.5"/><ellipse cx="50" cy="70" rx="5" ry="6" fill="#45206f"/></g>
+      </g><g class="hands" fill="#ffe3ec" stroke="#d9668e" stroke-width="2.5" stroke-linecap="round"><g transform="translate(22 40) rotate(12 12 16)"><rect width="25" height="30" rx="10"/><path d="M8.5 3v8M16.5 3v8" fill="none"/></g><g transform="translate(53 40) rotate(-12 12 16)"><rect width="25" height="30" rx="10"/><path d="M8.5 3v8M16.5 3v8" fill="none"/></g></g></g></svg></div>
   </form>
 </section>
 
@@ -34,7 +42,8 @@
   <aside class="wall">
     <button class="brand" data-view="home" aria-label="Momo กลับหน้าบ้าน"><img src="icon.svg" alt="" width="44" height="44"><b>Momo</b></button>
     <nav aria-label="เมนูหลัก">
-      <button data-view="home">บ้าน</button>
+      <div class="home-row"><button data-view="home">บ้าน</button><button type="button" id="fold" aria-controls="list" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3v3h3v3H5V8H2zM14 5h-3v3H8v3h3V8h3z" fill="currentColor"/></svg></button></div>
+      <div class="list" id="list" role="group" aria-label="เซิร์ฟทั้งหมด"></div>
       <button data-view="create">สร้างเซิร์ฟใหม่</button>
     </nav>
   </aside>
@@ -70,7 +79,7 @@
           <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
           <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
           <div id="rooms">
-            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button></div>
+            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button><button role="tab" id="tab-care" aria-controls="care-room">จัดการ</button></div>
             <div id="console" role="tabpanel" aria-labelledby="tab-console">
               <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
               <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
@@ -83,7 +92,8 @@
             <div id="file-room" role="tabpanel" aria-labelledby="tab-files" hidden>
               <div class="cabinet" id="cabinet">
                 <div class="drawer">
-                  <label class="sr" for="file-search">ค้นหาไฟล์</label><input id="file-search" type="search" placeholder="ค้นหาชื่อไฟล์หรือชื่อ mod" autocomplete="off" spellcheck="false">
+                  <label class="sr" for="file-search">ค้นหาไฟล์</label><input id="file-search" type="search" placeholder="ค้นหาทุกโฟลเดอร์" autocomplete="off" spellcheck="false">
+                  <nav class="trail" id="trail" aria-label="โฟลเดอร์ที่เปิดอยู่"></nav>
                   <p class="hint" id="file-count" role="status"></p>
                   <ul class="paths" id="paths"></ul>
                   <button class="btn small" id="open-folder" hidden>เปิดโฟลเดอร์</button>
@@ -91,7 +101,7 @@
                 <div class="desk">
                   <p id="file-none" class="hint">เลือกไฟล์ที่อยากแก้</p>
                   <div id="file-open" hidden>
-                    <div class="file-head"><button class="btn small" id="file-back">ไฟล์ทั้งหมด</button><b id="file-name"></b></div>
+                    <div class="file-head"><button class="btn small" id="file-back">กลับไปที่โฟลเดอร์</button><b id="file-name"></b></div>
                     <textarea class="cave" id="file-text" aria-labelledby="file-name" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
                     <p class="hint" id="file-note" role="status"></p>
                     <div class="row"><button class="btn go" id="file-save">เซฟ</button><button class="btn" id="file-undo">ย้อนกลับ</button><button class="btn" id="file-reload">โหลดใหม่</button></div>
@@ -100,6 +110,10 @@
               </div>
             </div>
             <form id="ram-room" role="tabpanel" aria-labelledby="tab-ram" hidden><div id="ram-edit"></div><div class="row"><button class="btn go">บันทึก RAM</button></div></form>
+            <div id="care-room" role="tabpanel" aria-labelledby="tab-care" hidden>
+              <form id="rename-form"><label for="rename">ชื่อเซิร์ฟ</label><div class="command"><input id="rename" required maxlength="40" autocomplete="off"><button class="btn go">เปลี่ยนชื่อ</button></div></form>
+              <div><h3>ลบเซิร์ฟ</h3><p>แมพและไฟล์ทั้งหมดจะย้ายไปเก็บไว้ก่อน กู้คืนได้จากหีบพื้นที่เก็บข้อมูล จนกว่าจะสั่งลบถาวร</p><button class="btn halt" id="remove"></button></div>
+            </div>
           </div>
         </div>
       </div>
@@ -124,7 +138,7 @@
 </div>
 
 <div popover id="bell-panel" class="panel" aria-label="การแจ้งเตือน"><div class="panel-head"><h2>แจ้งเตือน</h2><button class="btn small" id="bell-clear">ล้างทั้งหมด</button></div><ul class="news" id="news"></ul></div>
-<div popover id="disk-panel" class="panel" aria-label="พื้นที่เก็บข้อมูล"><h2>พื้นที่เก็บข้อมูล</h2><ul class="drives" id="drives"></ul></div>
+<div popover id="disk-panel" class="panel" aria-label="พื้นที่เก็บข้อมูล"><h2>พื้นที่เก็บข้อมูล</h2><ul class="drives" id="drives"></ul><section id="kept" hidden><h2>เซิร์ฟที่ลบไว้</h2><ul class="shelf" id="kept-list"></ul></section></div>
 <div popover id="me-panel" class="panel" aria-label="บัญชี Momo"><h2>บัญชี Momo</h2>
   <form id="me-form"><fieldset class="faces"><legend>รูป</legend><div id="faces"></div></fieldset><label>ชื่อ<input name="name" required maxlength="40"></label><button class="btn go">บันทึก</button></form>
   <p class="facts" id="me-facts"></p>
@@ -133,7 +147,7 @@
   <div class="row"><button class="btn small" id="motion"></button><button class="btn small" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button><button class="btn small halt" id="quit" hidden>ปิด Momo</button></div>
 </div>
 <dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ยกเลิก</button><button class="btn halt" value="yes" id="ask-yes"></button></div></form></dialog>
-<dialog id="kill"><form method="dialog"><h2>บังคับปิดเซิร์ฟ?</h2><p>แมพส่วนที่ยังไม่ได้เซฟจะหาย และอาจทำให้แมพเสียได้ ใช้เมื่อเซิร์ฟค้างจริงๆ เท่านั้น</p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no">ไม่ปิด รอต่อ</button><button class="btn halt" value="yes" id="kill-yes" disabled>บังคับปิด</button></div></form></dialog>
+<dialog id="kill"><form method="dialog"><h2 id="kill-title"></h2><p id="kill-text"></p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no" id="kill-no"></button><button class="btn halt" value="yes" id="kill-yes" disabled></button></div></form></dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -2,34 +2,92 @@
 import { burstFrom, play, working } from './motion.js';
 
 const $ = id => document.getElementById(id);
-const MOST = 200;
-let id = null, all = [], open = null;  // open: the file as the server last gave it
+const MOST = 500;
+let id = null, here = '', seen = null, asked = 0, typing = null, open = null;  // open: the file as the server last gave it
 const drafts = new Map();
 const key = path => `${id} ${path}`;
+
+/** Drops unsaved text of a server that has been removed. */
+export function forget(sid) { for (const k of drafts.keys()) if (k.startsWith(sid + ' ')) drafts.delete(k); if (id === sid) id = null; }
 
 export function setup(call, notice) {
   const dirty = () => open && drafts.has(key(open.path));
 
-  function drawList() {
-    const words = $('file-search').value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = all.filter(p => words.every(w => p.toLowerCase().includes(w)));
-    $('file-count').textContent = found.length > MOST ? `เจอ ${found.length} ไฟล์ พิมพ์เพิ่มเพื่อหาให้แคบลง` : found.length ? `${found.length} ไฟล์` : 'ไม่เจอไฟล์ ถ้าเพิ่งสร้างเซิร์ฟ ลองเปิดเซิร์ฟสักครั้งก่อน';
-    $('paths').replaceChildren(...found.slice(0, MOST).map(path => {
-      const li = document.createElement('li'), b = document.createElement('button'), name = document.createElement('span'), where = document.createElement('small');
-      const cut = path.lastIndexOf('/');
-      name.textContent = path.slice(cut + 1) + (drafts.has(key(path)) ? ' (ยังไม่เซฟ)' : '');
-      where.textContent = path.slice(0, Math.max(cut, 0));
-      b.dataset.path = path;
-      b.append(name, where);
-      b.onclick = () => { notice(''); load(path); };
-      li.append(b);
-      return li;
+  function row(title, about, cls, onclick) {
+    const li = document.createElement('li'), b = document.createElement('button'), name = document.createElement('span'), more = document.createElement('small');
+    name.textContent = title; more.textContent = about;
+    b.className = cls;
+    b.append(name, more);
+    if (onclick) b.onclick = onclick; else b.disabled = true;
+    li.append(b);
+    return li;
+  }
+  const weight = n => n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
+  function fileRow(f, where = '') {
+    const about = [where, weight(f.size), !f.edit && 'เปิดในเว็บไม่ได้', drafts.has(key(f.path)) && 'ยังไม่เซฟ'].filter(Boolean).join(', ');
+    const li = row(f.path.slice(f.path.lastIndexOf('/') + 1), about, 'file', f.edit ? () => { notice(''); load(f.path); } : null);
+    li.firstChild.dataset.path = f.path;
+    return li;
+  }
+
+  /** Asks for the folder or the search again and shows it. Only the newest answer counts. */
+  async function refresh() {
+    const at = id, mine = ++asked, words = $('file-search').value.trim(), folder = here;
+    try {
+      const got = await call('GET', words ? `/servers/${at}/files/search?words=${encodeURIComponent(words)}` : `/servers/${at}/files?folder=${encodeURIComponent(folder)}`);
+      if (mine !== asked || at !== id) return false;
+      seen = words ? { found: got } : got;
+      drawList();
+      return true;
+    } catch (e) {
+      if (mine !== asked || at !== id) return false;
+      if (!words && folder) { here = ''; return refresh(); }  // the folder is gone, so start from the top
+      notice(e.message);
+      return false;
+    }
+  }
+
+  async function enter(folder) {
+    here = folder;
+    $('file-search').value = '';
+    if (!await refresh()) return;
+    $('paths').scrollTop = 0;
+    ($('paths').querySelector('button:enabled') ?? $('trail').lastChild)?.focus();
+  }
+
+  function drawTrail() {
+    const parts = here ? here.split('/') : [];
+    $('trail').replaceChildren(...['ไฟล์', ...parts].map((name, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = name;
+      if (i === parts.length) b.setAttribute('aria-current', 'location');
+      b.onclick = () => enter(parts.slice(0, i).join('/'));
+      return b;
     }));
+  }
+
+  function drawList() {
+    if (!seen) return;
+    $('trail').hidden = !!seen.found;
+    let rows;
+    if (seen.found) {  // looked through every folder
+      const { total, files } = seen.found;
+      rows = files.map(f => fileRow(f, f.path.slice(0, Math.max(f.path.lastIndexOf('/'), 0))));
+      $('file-count').textContent = total > files.length ? `เจอ ${total} ไฟล์ พิมพ์เพิ่มเพื่อหาให้แคบลง` : total ? `เจอ ${total} ไฟล์` : 'ไม่เจอไฟล์ชื่อนี้';
+    } else {
+      const { folders, files } = seen, waiting = [...drafts.keys()], many = folders.length + files.length > MOST;
+      rows = folders.slice(0, MOST).map(f => row(f.slice(f.lastIndexOf('/') + 1), waiting.some(k => k.startsWith(key(f) + '/')) ? 'มีที่ยังไม่เซฟ' : '', 'folder', () => enter(f)));
+      rows.push(...files.slice(0, Math.max(0, MOST - folders.length)).map(f => fileRow(f)));
+      $('file-count').textContent = ([folders.length && `${folders.length} โฟลเดอร์`, files.length && `${files.length} ไฟล์`].filter(Boolean).join(', ') || 'โฟลเดอร์ว่าง') + (many ? ` แสดง ${MOST} อันแรก ใช้ช่องค้นหาเพื่อหาที่เหลือ` : '');
+      drawTrail();
+    }
+    $('paths').replaceChildren(...rows);
     mark();
   }
 
   function mark() {
-    for (const b of $('paths').querySelectorAll('button')) b.toggleAttribute('aria-current', b.dataset.path === open?.path);
+    for (const b of $('paths').querySelectorAll('.file')) b.toggleAttribute('aria-current', b.dataset.path === open?.path);
     $('cabinet').classList.toggle('reading', !!open);
     $('file-open').hidden = !open;
     $('file-none').hidden = !!open;
@@ -83,7 +141,7 @@ export function setup(call, notice) {
     } catch (e) { notice(e.message); play($('file-open'), 'nudge'); }
   }
 
-  $('file-search').oninput = drawList;
+  $('file-search').oninput = () => { clearTimeout(typing); typing = setTimeout(refresh, 200); };
   $('file-text').oninput = () => {
     const text = $('file-text').value, had = dirty();
     if (text === open.text) drafts.delete(key(open.path)); else drafts.set(key(open.path), { text, stamp: open.stamp });
@@ -92,6 +150,7 @@ export function setup(call, notice) {
   $('file-text').onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); save(); } };
   $('file-save').onclick = () => save();
   $('file-back').onclick = () => { open = null; mark(); };
+  $('paths').onkeydown = e => { if (e.key === 'Backspace' && here) { e.preventDefault(); enter(here.split('/').slice(0, -1).join('/')); } };
   $('file-reload').onclick = () => {
     const again = () => { drafts.delete(key(open.path)); notice(''); load(open.path); };
     if (dirty()) ask('ทิ้งที่แก้ไว้?', 'ที่พิมพ์ไว้และยังไม่ได้เซฟจะหาย', 'ทิ้งแล้วโหลดใหม่', again); else again();
@@ -109,12 +168,7 @@ export function setup(call, notice) {
 
   return async sid => {
     const same = sid === id;
-    if (!same) { id = sid; all = []; open = null; $('file-search').value = ''; $('paths').replaceChildren(); $('file-count').textContent = 'กำลังหาไฟล์...'; mark(); }
-    try {
-      const list = await call('GET', `/servers/${sid}/files`);
-      if (sid !== id) return;
-      all = list;
-      drawList();
-    } catch (e) { if (sid === id) notice(e.message); }
+    if (!same) { id = sid; seen = null; here = ''; open = null; $('file-search').value = ''; $('paths').replaceChildren(); $('file-count').textContent = 'กำลังหาไฟล์...'; mark(); }
+    await refresh();
   };
 }

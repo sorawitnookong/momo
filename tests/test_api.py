@@ -66,11 +66,16 @@ def test_everything_needs_a_login(app):
         assert c.delete("/api/servers/x/mods/a.jar").status_code == 401
         assert c.post("/api/servers/x/mods/a.jar/toggle").status_code == 401
         assert c.get("/api/servers/x/files").status_code == 401
+        assert c.get("/api/servers/x/files/search?words=a").status_code == 401
         assert c.get("/api/servers/x/file?path=a").status_code == 401
         assert c.put("/api/servers/x/file", json={}).status_code == 401
         assert c.post("/api/servers/x/file/undo", json={}).status_code == 401
         assert c.post("/api/servers/x/folder").status_code == 401
         assert c.post("/api/packs", content=b"x").status_code == 401
+        assert c.get("/api/removed").status_code == 401
+        assert c.put("/api/servers/x/name", json={}).status_code == 401
+        for path in ("servers/x/remove", "removed/x/restore", "removed/x/purge"):
+            assert c.post("/api/" + path, json={}).status_code == 401, path
         assert c.delete("/api/packs/x").status_code == 401
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("ws://127.0.0.1:8780/api/ws", headers={"host": "127.0.0.1:8780"}) as ws:
@@ -99,7 +104,8 @@ def test_create_and_guards(app, tmp_path, monkeypatch):
         assert c.post(f"/api/servers/{sid}/stop").status_code == 409
         assert c.put(f"/api/servers/{sid}/ram", json={"ram_min_mb": 1024, "ram_mb": 2048}).status_code == 200
         path = f"/api/servers/{sid}/file"
-        assert c.get(path + "s").json() == ["server.properties"]
+        assert "server.properties" in [f["path"] for f in c.get(path + "s").json()["files"]]
+        assert c.get(path + "s/search", params={"words": "PROP"}).json()["total"] == 1
         f = c.get(path, params={"path": "server.properties"}).json()
         assert "motd=บ้าน" in f["text"] and "rcon.p" not in f["text"]
         saved = c.put(path, json={"path": f["path"], "stamp": f["stamp"], "text": f["text"] + "pvp=false\n"}).json()
@@ -112,6 +118,14 @@ def test_create_and_guards(app, tmp_path, monkeypatch):
         with browser(app, "192.168.1.3") as other:
             other.post("/api/login", json={"password": "long enough"})
             assert other.post(f"/api/servers/{sid}/folder").status_code == 403 and len(opened) == 1
+        assert c.put(f"/api/servers/{sid}/name", json={"name": " "}).status_code == 422
+        assert c.put(f"/api/servers/{sid}/name", json={"name": "ปราสาท"}).status_code == 200
+        assert c.post(f"/api/servers/{sid}/remove", json={"confirm": "บ้าน"}).status_code == 409
+        assert c.post(f"/api/servers/{sid}/remove", json={"confirm": "ปราสาท"}).status_code == 200
+        assert c.get(f"/api/servers/{sid}/files").status_code == 409
+        assert [r["id"] for r in c.get("/api/removed").json()] == [sid]
+        assert c.post(f"/api/removed/{sid}/restore").status_code == 200
+        assert c.get(f"/api/servers/{sid}/files").status_code == 200
         bell = c.get("/api/notices").json()
         assert [n["kind"] for n in bell["items"]] == ["ready"] and bell["seen"] == 0
         c.post("/api/notices/seen", json={"upto": 99})

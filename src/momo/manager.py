@@ -1,10 +1,13 @@
 """All the servers together, plus the ones still being installed."""
 
 import asyncio
+import contextlib
 import logging
 import msvcrt
+import os
 import secrets
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +15,7 @@ import httpx
 import psutil
 
 from . import java
-from .config import read_json
+from .config import read_json, write_json
 from .installer import Spec, install
 from .net import DownloadError
 from .notices import Notices
@@ -126,7 +129,7 @@ class Manager:
         sid = secrets.token_hex(4)
         used = {s.record["rcon_port"] for s in self.servers.values()}
         used |= {s.record["port"] for s in self.servers.values()} | {spec.port}
-        used |= {i["rcon_port"] for i in self.installs.values()}
+        used |= {i["rcon_port"] for i in self.installs.values()} | {r["rcon_port"] for r in self._kept().values()}
         rcon_port = next(p for p in range(25575, 65535) if p not in used)
         self.installs[sid] = {
             "id": sid, "name": spec.name, "kind": spec.kind, "version": spec.version, "build": spec.build, "java": None,
@@ -170,6 +173,78 @@ class Manager:
             raise ServerError("เอาออกได้เฉพาะอันที่สร้างไม่สำเร็จ")
         del self.installs[sid]
         self.on_change()
+
+    # --- looking after houses
+
+    def rename(self, sid: str, name: str) -> None:
+        s = self.get(sid)
+        s.record["name"] = name
+        write_json(s.folder / "momo.json", s.record)
+        self.on_change()
+
+    def _kept(self) -> dict[str, dict]:
+        """Removed servers. They stay whole in their own folder until someone purges them."""
+        found = {}
+        for path in (self.home / "removed").glob("*/momo.json"):
+            try:
+                r = read_json(path)
+                if r["id"] == path.parent.name and r["name"] and r["rcon_port"] and r["created"] is not None:
+                    found[r["id"]] = r
+            except (ValueError, KeyError, TypeError, OSError):
+                log.exception("skipped unreadable removed server %s", path)
+        return found
+
+    def removed(self) -> list[dict]:
+        rows = []
+        for sid, r in self._kept().items():
+            size = 0
+            for folder, _, names in os.walk(self.home / "removed" / sid):
+                for name in names:
+                    with contextlib.suppress(OSError):
+                        size += os.path.getsize(os.path.join(folder, name))
+            rows.append({k: r.get(k) for k in ("id", "name", "kind", "version", "removed")} | {"size": size})
+        return sorted(rows, key=lambda r: -(r["removed"] or 0))
+
+    def _move(self, sid: str, here: str, there: str) -> None:
+        target = self.home / there / sid
+        if target.exists():
+            raise ServerError("มีเซิร์ฟนี้อยู่ในที่เก็บแล้ว")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            (self.home / here / sid).rename(target)
+        except OSError as e:
+            raise ServerError("มีไฟล์ของเซิร์ฟนี้เปิดค้างอยู่ ปิดโปรแกรมที่ใช้ไฟล์นั้นก่อนแล้วลองใหม่") from e
+
+    def remove(self, sid: str, confirm: str) -> None:
+        s = self.get(sid)
+        if s.running:
+            raise ServerError("ปิดเซิร์ฟก่อน แล้วค่อยลบ")
+        if confirm != s.record["name"]:
+            raise ServerError("ชื่อเซิร์ฟไม่ตรง")
+        self._move(sid, "servers", "removed")
+        del self.servers[sid]
+        self.on_change()
+        write_json(self.home / "removed" / sid / "momo.json", s.record | {"removed": time.time()})
+
+    def _find_kept(self, sid: str) -> dict:
+        if sid not in (kept := self._kept()):
+            raise ServerError("ไม่เจอเซิร์ฟนี้ในที่เก็บ")
+        return kept[sid]
+
+    def restore(self, sid: str) -> None:
+        record = self._find_kept(sid)
+        self._move(sid, "removed", "servers")
+        record.pop("removed", None)
+        write_json(self.home / "servers" / sid / "momo.json", record)
+        self._add(record)
+        self.on_change()
+
+    def purge(self, sid: str, confirm: str) -> None:
+        """Gone for good. Moved to staging first, so whatever can't be deleted now goes at the next start."""
+        if confirm != self._find_kept(sid)["name"]:
+            raise ServerError("ชื่อเซิร์ฟไม่ตรง")
+        self._move(sid, "removed", "staging")
+        shutil.rmtree(self.home / "staging" / sid, ignore_errors=True)
 
     async def close(self) -> None:
         """Ask every server to save and stop. One that won't is left running, never killed."""

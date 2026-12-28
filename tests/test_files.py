@@ -34,13 +34,48 @@ def edit(s, path, text, **kw):
     return files.save(s, path, text, files.read(s, path)["stamp"], **kw)
 
 
-def test_only_config_files_are_listed(s):
-    (s.folder / "files" / "config" / "big.json").write_bytes(b" " * (files.MAX_BYTES + 1))
-    assert files.listing(s) == ["server.properties", "config/a.toml", "config/deep/b.json", "kubejs/c.js", "world/serverconfig/d.toml"]
+def test_every_file_is_shown_one_folder_at_a_time(s):
+    root = s.folder / "files"
+    (root / "mods" / "a.jar").write_bytes(b"PK")
+    (root / "config" / "big.json").write_bytes(b" " * (files.MAX_BYTES + 1))
+    top = files.browse(s)
+    assert top["folders"] == ["config", "defaultconfigs", "kubejs", "logs", "mods", "world"]
+    assert [f["path"] for f in top["files"]] == ["server.properties"]
+    inside = files.browse(s, "config")
+    assert inside["folders"] == ["config/deep"]
+    assert [(f["path"], f["edit"]) for f in inside["files"]] == [("config/a.toml", True), ("config/big.json", False), ("config/pic.png", False)]
+    assert files.browse(s, "mods")["files"] == [{"path": "mods/a.jar", "size": 2, "edit": False}]
+    assert files.read(s, "logs/e.txt")["text"] == "no"
+
+
+@pytest.mark.parametrize("folder", ["..", "../..", "config/..", ".", "/", "C:/", "CONFIG", "config/", "nope", "config/a.toml", "a\0b"])
+def test_other_folders_are_refused(s, folder):
+    with pytest.raises(ServerError):
+        files.browse(s, folder)
+
+
+def test_search_looks_everywhere(s):
+    assert files.search(s, "  ") == {"total": 0, "files": []}
+    assert [f["path"] for f in files.search(s, "CONFIG toml")["files"]] == ["config/a.toml", "world/serverconfig/d.toml"]
+    for i in range(files.MOST + 5):
+        (s.folder / "files" / "logs" / f"many{i}.txt").write_text("x")
+    (s.folder / "files" / "logs" / "many.jar").write_text("x")
+    got = files.search(s, "many")
+    assert got["total"] == files.MOST + 6 and len(got["files"]) == files.MOST and all(f["edit"] for f in got["files"])
+
+
+def test_binary_files_are_never_written(s):
+    p = s.folder / "files" / "world" / "region.odd"
+    p.write_bytes(b"\x00\xff\x01")
+    import hashlib
+    for force in (False, True):
+        with pytest.raises(ServerError):
+            files.save(s, "world/region.odd", "x", hashlib.sha256(p.read_bytes()).hexdigest(), force)
+    assert p.read_bytes() == b"\x00\xff\x01"
 
 
 @pytest.mark.parametrize("path", [
-    "../momo.json", "config/../../momo.json", "config/../logs/e.txt", "logs/e.txt", "config\\a.toml", "CONFIG/a.toml", "Server.Properties",
+    "../momo.json", "config/../../momo.json", "config/../logs/e.txt", "config\\a.toml", "CONFIG/a.toml", "Server.Properties",
     "config/a.toml:x", "config/a.toml.", "config", "", "C:/Windows/win.ini", "config/nope.toml", "config/pic.png", "a\0b"])
 def test_other_paths_are_refused(s, path):
     (s.folder / "momo.json").write_text("{}", "utf-8")
@@ -55,7 +90,9 @@ def test_a_junction_does_not_lead_out(s, tmp_path):
     out.mkdir()
     (out / "x.toml").write_text("a = 1", "utf-8")
     subprocess.run(["cmd", "/c", "mklink", "/J", str(s.folder / "files" / "config" / "j"), str(out)], check=True, capture_output=True)
-    assert not [p for p in files.listing(s) if "/j/" in p]
+    assert "config/j" not in files.browse(s, "config")["folders"] and not files.search(s, "x.toml")["files"]
+    with pytest.raises(ServerError):
+        files.browse(s, "config/j")
     with pytest.raises(ServerError):
         files.read(s, "config/j/x.toml")
 

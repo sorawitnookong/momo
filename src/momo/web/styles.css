@@ -141,11 +141,6 @@ a { color: var(--ink); }
 .build progress { width: 100%; height: 22px; accent-color: var(--pink-deep); }
 .build p { margin-bottom: 6px; font-weight: 600; }
 .cave div { white-space: pre-wrap; overflow-wrap: anywhere; }
-.gate { min-height: 100vh; display: grid; place-items: end center; background: linear-gradient(var(--sky-1), var(--sky-2) 70%, var(--turf) 70% 74%, var(--soil) 74%); }
-.door-form { width: min(360px, 92vw); margin-bottom: 26vh; padding: 28px; display: grid; gap: 10px; background: #fff1f5; border: 6px solid #f594b2; border-bottom: 0; border-radius: 16px 16px 0 0; }
-.door-form img { justify-self: center; margin-top: -90px; }
-.door-form h1 { text-align: center; color: var(--pink-deep); font-size: 2rem; line-height: 1.1; }
-.door-form label { font-weight: 600; }
 dialog { max-width: 440px; padding: 24px; border: 4px solid #f594b2; border-radius: 14px; background: #fff1f5; color: var(--ink); }
 dialog form { display: grid; gap: 12px; }
 dialog::backdrop { background: rgba(69, 32, 111, .45); }
@@ -228,7 +223,7 @@ input.sr { min-height: 0; padding: 0; border: 0; }
 .tabs { display: flex; gap: 4px; padding-left: 10px; }
 .tabs button { min-height: 42px; padding: 4px 20px; border: 0; border-radius: 8px 8px 0 0; background: var(--soil-line); font-weight: 600; }
 .tabs [aria-selected=true] { background: var(--cave); color: #fff3f8; }
-#mods, #ram-room, #file-room { padding: 18px; border-radius: 10px; background: #fff1f5; border-top: 6px solid var(--cave); display: grid; gap: 12px; }
+#mods, #ram-room, #file-room, #care-room { padding: 18px; border-radius: 10px; background: #fff1f5; border-top: 6px solid var(--cave); display: grid; gap: 12px; }
 .drop { display: grid; place-items: center; padding: 18px; border: 3px dashed #c98aa3; border-radius: 8px; cursor: pointer; text-align: center; overflow-wrap: anywhere; }
 .drop:hover, .drop.over { background: #ffe3ec; border-color: var(--ink); }
 .shelf li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; background: #ffe3ec; border-bottom: 4px solid #e7a8ba; border-radius: 4px; }
@@ -303,7 +298,7 @@ input, select { transition: border-color .15s, background .15s; } input:hover { 
   .houses { gap: 10px; padding-right: 0; } .house { width: 34vw; }
   .top { inset-inline: 14px; }
   .stacks { gap: 4px; } .stack { width: 42px; } .stack i { margin: 0 3px; height: 14px; }
-  .momo { width: 56px; } .say { bottom: auto; top: 74px; max-width: calc(100% - 28px); }
+  .momo { width: 56px; } .say { bottom: auto; top: 22px; max-width: calc(100% - 28px); }
   .under { padding: 18px 14px; } .acts { margin-left: 0; }
 }
 
@@ -330,3 +325,77 @@ textarea.cave { display: block; width: 100%; height: 420px; border: 0; resize: v
 #pack-bar { width: 100%; max-width: 420px; margin-top: 8px; }
 .pack-got { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; background: #ffe3ec; border-bottom: 4px solid #e7a8ba; border-radius: 4px; }
 .pack-got div { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+
+/* Names: a board fixed to each roof, and the same servers listed in the brick wall */
+.sign { position: absolute; left: 50%; bottom: 53%; width: 86%; transform: translateX(-50%); display: grid; padding: 2px 8px 3px; text-align: center; line-height: 1.3;
+  background: #fff1f5; border: 3px solid #a8567a; border-radius: 5px; transition: background .2s; }
+.sign b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .95rem; }
+.sign small { font-size: .8rem; font-weight: 600; }
+.house[aria-pressed=true] .sign { background: #ffd76e; }
+.list { display: grid; gap: 4px; max-height: 50vh; overflow: hidden auto; padding-left: 12px; } .list:empty { display: none; }
+.wall .list button { display: grid; min-height: 44px; padding: 4px 10px 4px 28px; position: relative; line-height: 1.3; }
+.list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .list small { font-size: .8rem; font-weight: 500; }
+.list button::before { content: ""; position: absolute; left: 10px; top: 13px; width: 11px; height: 11px; border: 2px solid var(--ink); border-radius: 3px; }
+.list .online::before { background: var(--go); } .list :is(.starting, .stopping, .installing)::before { background: var(--warn); } .list :is(.crashed, .failed)::before { background: var(--halt); }
+.wall .list button[aria-current] { background: #ffd76e; color: var(--ink); border-color: #c98f28; }
+@media (max-width: 820px) { .wall .list { display: none; } .sign { width: 94%; padding: 1px 4px 2px; } .sign b { font-size: .85rem; } .sign small { font-size: .75rem; } }
+
+/* Walking through folders */
+.trail { display: flex; flex-wrap: wrap; gap: 2px; } .trail[hidden] { display: none; }
+.trail button { min-height: 32px; padding: 2px 6px; border: 0; border-radius: 4px; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.trail button:hover { background: #ffe3ec; } .trail [aria-current] { font-weight: 700; text-decoration: none; }
+.trail button + button::before { content: "/"; display: inline-block; margin-right: 8px; }
+.paths small:empty { display: none; } .paths button { align-content: center; }
+.paths .folder { position: relative; padding-left: 46px; }
+.paths .folder::before { content: ""; position: absolute; left: 11px; top: calc(50% - 10px); width: 25px; height: 20px; background: #ffd76e; border-bottom: 4px solid #e0a83c; clip-path: polygon(0 0, 42% 0, 54% 20%, 100% 20%, 100% 100%, 0 100%); }
+
+/* Looking after one house */
+#care-room { gap: 26px; } #care-room h3 { margin: 0 0 4px; font-size: 1.05rem; } #care-room p { margin-bottom: 10px; max-width: 60ch; }
+#rename-form { max-width: 560px; } #rename-form label { font-weight: 600; } #rename-form .command { margin-top: 4px; }
+#kept { margin-top: 20px; } #kept li { flex-wrap: wrap; gap: 8px; } #kept li span { flex-basis: 100%; } #kept small { display: block; font-weight: 500; }
+
+/* Folding the list of servers away */
+.home-row { display: flex; gap: 6px; } .home-row [data-view] { flex: 1; }
+.wall #fold { flex: none; display: grid; place-items: center; width: 44px; padding: 0; } #fold svg { width: 18px; transition: transform .2s; }
+#fold[aria-expanded=true] svg { transform: rotate(180deg); }
+.wall #fold[hidden], .list[hidden] { display: none; }
+@media (max-width: 820px) { .wall #fold { display: none; } }
+.paths button:disabled { cursor: default; background: none; border-bottom-color: transparent; color: var(--ink-soft); }
+
+/* The way in: Momo's own house. The form is its front wall and the button is its door. */
+.gate:not([hidden]) { position: relative; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; overflow: hidden; padding: 24px 14px calc(var(--soil-h) + var(--turf-h)); --soil-h: clamp(40px, 13vh, 120px);
+  background: linear-gradient(var(--sky-1), var(--sky-2)); }
+.gate::after { content: ""; position: absolute; inset: auto 0 0; height: calc(var(--soil-h) + var(--turf-h));
+  background: linear-gradient(var(--turf) 0 16px, transparent 16px) no-repeat, repeating-linear-gradient(90deg, var(--turf) 0 16px, var(--turf-deep) 16px 32px) 0 0 / 100% var(--turf-h) no-repeat, radial-gradient(var(--soil-line) 3px, transparent 3.5px) 10px 40px / 90px 70px, var(--soil); }
+.gate-hill { position: absolute; left: 0; bottom: calc(var(--soil-h) + var(--turf-h)); width: 100%; height: 34vh; }
+.row-houses { position: absolute; inset: auto 0 calc(var(--soil-h) + var(--turf-h)); height: 0; }
+.row-houses .house { position: absolute; bottom: 0; width: 170px; }
+.row-houses .house:nth-child(1) { right: calc(50% + 450px); } .row-houses .house:nth-child(2) { right: calc(50% + 250px); width: 150px; } .row-houses .house:nth-child(3) { left: calc(50% + 460px); }
+.porch { position: relative; width: min(360px, 88vw); }
+.roof { position: relative; margin: 0 -26px; } .roof svg { display: block; width: 100%; overflow: visible; }
+.roof h1 { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); padding: 2px 26px 4px; font-size: 2.1rem; line-height: 1.25; color: var(--pink-deep); background: #fff1f5; border: 4px solid #a8567a; border-radius: 6px; }
+.front { display: grid; gap: 10px; padding: 18px 28px 0; background-color: #fff1f5;
+  background-image: linear-gradient(#f9dfe7 2px, transparent 2px), linear-gradient(90deg, #f9dfe7 2px, transparent 2px), linear-gradient(90deg, #f9dfe7 2px, transparent 2px); background-size: 100% 44px, 120px 88px, 120px 88px; background-position: 0 0, 0 0, 60px 44px; }
+.front label { font-weight: 600; } .front label:not([hidden]):has(input) { display: grid; gap: 4px; }
+.panes { display: flex; justify-content: space-between; padding: 0 12px; }
+.panes i { width: 72px; height: 60px; border: 6px solid #ec7fa4; background: linear-gradient(#ec7fa4, #ec7fa4) 50% / 4px 100% no-repeat, #8c6f9f; transition: background-color .25s; }
+.secret { display: grid; grid-template-columns: 1fr auto; gap: 4px 0; align-items: end; } .secret input { grid-column: 1 / -1; }
+.secret #peek { grid-area: 1 / 2; min-height: 32px; padding: 2px 6px; border: 0; border-radius: 4px; background: none; font-size: .9rem; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.front .error { background: #ffe3ec; border-left: 6px solid var(--halt); padding: 4px 10px; }
+.way-in { position: relative; justify-self: center; width: 148px; height: 112px; margin-top: 10px; padding: 0 0 8px; border: 6px solid #ec7fa4; border-bottom: 0; border-radius: 10px 10px 0 0; background: #ffb3c8; font-size: 1.15rem; font-weight: 700; transform-origin: 0 50%; transition: background .15s, transform .4s ease-in; }
+.way-in::before { content: ""; position: absolute; right: 12px; bottom: 26px; width: 11px; height: 11px; border-radius: 3px; background: var(--ink); }
+.way-in:hover:not(:disabled) { background: #ffd0de; } .way-in:active:not(:disabled) { background: #ff9dbd; } .way-in:disabled { color: var(--ink-soft); cursor: default; background: #f3d3dd; }
+.way-in[aria-busy=true]::before { animation: busy .7s ease-in-out infinite; }
+.guard { left: auto; right: -112px; bottom: -8px; width: 92px; transition: none; }
+.guard .hands { opacity: 0; transform: translateY(34px); transition: transform .25s cubic-bezier(.3,1.6,.5,1), opacity .1s; }
+.guard.shy .hands { opacity: 1; transform: none; }
+.hello { position: absolute; z-index: 2; left: calc(50% + 210px); bottom: calc(var(--soil-h) + var(--turf-h) + 100px); width: max-content; max-width: 230px; padding: 8px 14px; border: 2px solid var(--wall-line); border-radius: 12px; background: #fffafd; font-weight: 600; text-align: center; }
+.gate.welcome .panes i { background-color: #ffeaa3; } .gate.welcome .way-in { transform: perspective(500px) rotateY(-68deg); }
+.gate.welcome .guard .body { animation: hop .4s ease-out; }
+@media (max-width: 1180px) { .row-houses .house:nth-child(1), .row-houses .house:nth-child(3) { display: none; } }
+@media (max-width: 900px) {
+  .row-houses { display: none; } .hello { position: static; margin-bottom: 12px; max-width: min(340px, 88vw); }
+  .porch { width: min(330px, 82vw); } .front { padding-inline: 20px; } .way-in { width: 128px; height: 96px; } .guard { right: -14px; width: 74px; }
+}
+@media (max-height: 720px) { .panes { display: none; } .roof { margin: 0 6px; } }
+.secret input::-ms-reveal { display: none; }  /* Edge adds its own; ours works everywhere */

@@ -15,9 +15,11 @@ from .server import Server, ServerError
 MAX_BYTES = 1 << 20
 KEEP = 10
 PROPERTIES = "server.properties"
-ROOTS = ("config", "defaultconfigs", "kubejs")
-TYPES = {".toml", ".json", ".json5", ".jsonc", ".cfg", ".conf", ".ini", ".properties", ".txt", ".yml", ".yaml", ".snbt",
-         ".js", ".ts", ".zs", ".xml", ".csv", ".md", ".mcfunction", ".local"}
+MOST = 200
+# Never text. Anything else is tried, and refused on reading if it turns out not to be.
+BINARY = {".jar", ".zip", ".gz", ".xz", ".7z", ".rar", ".mca", ".mcr", ".mcc", ".dat", ".dat_old", ".nbt", ".schem", ".litematic", ".lock",
+          ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".ogg", ".wav", ".mp3", ".ttf", ".otf", ".class", ".exe", ".dll", ".so", ".db",
+          ".sqlite", ".bin", ".disabled"}
 RCON = ("enable-rcon", "rcon.port", "rcon.password")
 BOM = b"\xef\xbb\xbf"
 
@@ -26,43 +28,68 @@ def _root(s: Server) -> Path:
     return s.folder / "files"
 
 
-def _roots(s: Server) -> list[str]:
-    try:
-        text = (_root(s) / PROPERTIES).read_text("utf-8", "replace")
-    except OSError:
-        text = ""
-    return [*ROOTS, f"{props.value(text, 'level-name') or 'world'}/serverconfig"]
+def _entry(path: str, size: int) -> dict:
+    return {"path": path, "size": size, "edit": size <= MAX_BYTES and Path(path).suffix.lower() not in BINARY}
 
 
-def listing(s: Server) -> list[str]:
-    root, found = _root(s), []
-    for top in _roots(s):
-        if (root / top).is_junction():
-            continue
-        for folder, inside, names in os.walk(root / top):
-            inside[:] = [d for d in inside if not os.path.isjunction(os.path.join(folder, d))]  # walk would follow these
-            for name in names:
-                p = Path(folder, name)
-                if p.suffix.lower() in TYPES:
-                    try:
-                        if p.stat().st_size <= MAX_BYTES:
-                            found.append(p.relative_to(root).as_posix())
-                    except OSError:
-                        continue  # gone or locked since the folder was read
-    first = [PROPERTIES] if (root / PROPERTIES).is_file() else []
-    return first + sorted(set(found), key=str.lower)
-
-
-def _find(s: Server, path: str) -> Path:
-    """The file, only if `path` is its one true spelling inside a folder we show."""
-    allowed = path == PROPERTIES or (any(path.startswith(r + "/") for r in _roots(s)) and Path(path).suffix.lower() in TYPES)
+def _real(s: Server, path: str) -> Path | None:
+    """What `path` names, only if it is its one true spelling inside the server's folder."""
     try:
         real = (_root(s) / path).resolve(strict=True)
-        if allowed and ":" not in path and real.is_file() and real.relative_to(_root(s).resolve()).as_posix() == path:
+        if ":" not in path and path != "." and real.relative_to(_root(s).resolve()).as_posix() == (path or "."):
             return real
     except (OSError, ValueError):
         pass
-    raise ServerError("ไม่เจอไฟล์นี้ หรือแก้จากหน้านี้ไม่ได้")
+    return None
+
+
+def browse(s: Server, folder: str = "") -> dict:
+    """One folder, the way a file manager shows it."""
+    here = _real(s, folder)
+    if not here or not here.is_dir():
+        raise ServerError("ไม่เจอโฟลเดอร์นี้")
+    folders, found = [], []
+    try:
+        with os.scandir(here) as entries:
+            for e in entries:
+                path = f"{folder}/{e.name}" if folder else e.name
+                if e.is_symlink() or e.is_junction():
+                    continue  # these may lead out of the server
+                if e.is_dir():
+                    folders.append(path)
+                else:
+                    found.append(_entry(path, e.stat().st_size))
+    except OSError as e:
+        raise ServerError("อ่านโฟลเดอร์นี้ไม่ได้ ลองใหม่อีกครั้ง") from e
+    return {"folder": folder, "folders": sorted(folders, key=str.lower), "files": sorted(found, key=lambda f: f["path"].lower())}
+
+
+def search(s: Server, words: str) -> dict:
+    """Files anywhere in the server whose path holds every word; the ones that can be edited come first."""
+    root, wanted, found = _root(s), words.lower().split(), []
+    if not wanted:
+        return {"total": 0, "files": []}
+    for folder, inside, names in os.walk(root):
+        inside[:] = [d for d in inside if not os.path.isjunction(os.path.join(folder, d))]  # walk would follow these
+        base = Path(folder).relative_to(root).as_posix()
+        for name in names:
+            path = name if base == "." else f"{base}/{name}"
+            if all(w in path.lower() for w in wanted):
+                try:
+                    found.append(_entry(path, os.path.getsize(os.path.join(folder, name))))
+                except OSError:
+                    continue  # gone since the folder was read
+    found.sort(key=lambda f: (not f["edit"], f["path"].lower()))
+    return {"total": len(found), "files": found[:MOST]}
+
+
+def _find(s: Server, path: str) -> Path:
+    real = _real(s, path) if path else None
+    if not real or not real.is_file():
+        raise ServerError("ไม่เจอไฟล์นี้")
+    if real.suffix.lower() in BINARY:
+        raise ServerError("ไฟล์นี้ไม่ใช่ไฟล์ข้อความ")
+    return real
 
 
 def _load(p: Path) -> bytes:
@@ -196,7 +223,8 @@ def _replace(s: Server, path: str, p: Path, old: bytes, text: str, keep: bool) -
 
 def save(s: Server, path: str, text: str, stamp: str, force: bool = False) -> dict:
     p, old = _current(s, path, stamp)
-    if not force and _broken(path, text) and not _broken(path, _text(path, old)):
+    before = _text(path, old)  # refuses anything that isn't text
+    if not force and _broken(path, text) and not _broken(path, before):
         return {"warning": f"ไฟล์นี้เขียนไม่ถูกแบบ {p.suffix[1:].upper()} เซิร์ฟอาจเปิดไม่ขึ้นหรือล้างค่ากลับเป็นค่าเริ่มต้น"}
     return _replace(s, path, p, old, text, keep=True)
 

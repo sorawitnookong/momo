@@ -1,11 +1,11 @@
 import * as corner from './corner.js';
 import * as fileRoom from './files.js';
-import { KINDS } from './houses.js';
+import { CAT, KINDS, house } from './houses.js';
 import * as modRoom from './mods.js';
 import { burstFrom, play, working } from './motion.js';
 import * as packs from './packs.js';
 import { drawKinds, drawVersions, gb, ramPicker } from './picker.js';
-import { drawChest, drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
+import { drawChest, drawList, drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
 
 const $ = id => document.getElementById(id);
 const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้างไม่สำเร็จ', offline: 'ปิดอยู่', starting: 'กำลังเปิด', online: 'ออนไลน์', stopping: 'กำลังเซฟและปิด', crashed: 'ล่ม' };
@@ -50,10 +50,26 @@ function applyGuesses() {
 
 // --- getting in
 
+/** Momo covers its eyes while a hidden password is being typed. */
+function guard() { $('guard').dataset.face = 'happy'; $('guard').classList.toggle('shy', !!$('password').value && $('password').type === 'password'); }
+function peek(open) {
+  $('password').type = open ? 'text' : 'password';
+  $('peek').textContent = open ? 'ซ่อนรหัส' : 'ดูรหัส';
+  $('peek').setAttribute('aria-pressed', open);
+  guard();
+}
+$('peek').onclick = () => { peek($('password').type === 'password'); $('password').focus(); };
+$('password').oninput = guard;
+$('gate-cat').innerHTML = CAT;
+$('row-houses').innerHTML = ['forge', 'fabric', 'vanilla'].map(kind => `<div class="house">${house(kind)}</div>`).join('');
+
 async function enter() {
   let s;
   try { s = await call('GET', '/session'); } catch { return setTimeout(enter, 3000); }
   $('gate').hidden = s.signed_in;
+  $('gate').classList.remove('welcome');
+  $('gate-error').textContent = '';
+  guard();
   $('world').hidden = !s.signed_in;
   $('quit').hidden = $('open-folder').hidden = !s.can_setup;  // only on the PC that runs Momo
   if (s.signed_in) { loadMe(); return connect(); }
@@ -61,13 +77,25 @@ async function enter() {
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
   $('gate-name').hidden = !setup || !s.can_setup;
   $('gate-go').textContent = setup ? 'ตั้งรหัส' : 'เข้าบ้าน';
-  $('gate-go').disabled = $('password').disabled = setup && !s.can_setup;
+  $('gate-go').disabled = $('peek').disabled = $('password').disabled = setup && !s.can_setup;
   $('password').autocomplete = setup ? 'new-password' : 'current-password';
   $('gate-form').onsubmit = async e => {
     e.preventDefault();
     $('gate-error').textContent = '';
-    try { await working($('gate-go'), () => call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) })); $('password').value = ''; enter(); }
-    catch (err) { $('gate-error').textContent = err.message; play($('gate-form'), 'nudge'); }
+    try {
+      await working($('gate-go'), () => call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) }));
+      $('password').value = '';
+      peek(false);
+      $('gate').classList.add('welcome');  // the lights come on and the door opens
+      if (still !== 'true') await new Promise(done => setTimeout(done, 550));
+      enter();
+    } catch (err) {
+      $('gate-error').textContent = err.message;
+      $('guard').classList.remove('shy');
+      $('guard').dataset.face = 'scared';
+      play($('password'), 'nudge');
+      $('password').select();
+    }
   };
   (setup ? $('owner') : $('password')).focus();
 }
@@ -138,7 +166,10 @@ function draw() {
   const s = current();
   const making = view === 'create';
   // while choosing, the scene shows the house you'd get
-  drawStreet(making ? [{ id: 'draft', name: 'บ้านใหม่', kind: draft.kind, state: 'draft', players: { online: 0 } }] : servers, making ? 'draft' : selected, x => LABEL[x.state] ?? 'ตัวอย่าง', id => { if (id !== 'draft') { selected = id; show('home'); } });
+  const name = x => LABEL[x.state] ?? 'ตัวอย่าง', pick = id => { if (id !== 'draft') { selected = id; show('home'); } };
+  drawStreet(making ? [{ id: 'draft', name: 'บ้านใหม่', kind: draft.kind, state: 'draft', players: { online: 0 } }] : servers, making ? 'draft' : selected, name, pick);
+  $('fold').hidden = !servers.length;
+  drawList(servers, making ? null : selected, name, pick);
   drawChest(host.disks ?? []);
   corner.drawBell(state.bell);
   $('title').textContent = making ? 'สร้างบ้านใหม่' : 'บ้านของพวกเรา';
@@ -184,7 +215,7 @@ function draw() {
 }
 
 function drawRoom(s) {
-  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['files', 'file-room'], ['ram', 'ram-room']]) {
+  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['files', 'file-room'], ['ram', 'ram-room'], ['care', 'care-room']]) {
     $(box).hidden = room !== name;
     $('tab-' + name).setAttribute('aria-selected', room === name);
     $('tab-' + name).tabIndex = room === name ? 0 : -1;
@@ -192,11 +223,14 @@ function drawRoom(s) {
   $('tab-mods').textContent = s.kind === 'paper' ? 'Plugin' : 'Mod';
   $('ram-room').querySelector('button').disabled = !['offline', 'crashed'].includes(s.state);
   $('ram-room').querySelector('button').textContent = ['offline', 'crashed'].includes(s.state) ? 'บันทึก RAM' : 'ปิดเซิร์ฟก่อนถึงจะเปลี่ยนได้';
+  $('remove').disabled = !['offline', 'crashed'].includes(s.state);
+  $('remove').textContent = $('remove').disabled ? 'ปิดเซิร์ฟก่อนถึงจะลบได้' : 'ลบเซิร์ฟนี้';
   const key = s.id + room;
   if (key === shownRoom) return;
   shownRoom = key;
   if (room === 'mods') openMods(s.id);
   if (room === 'files') openFiles(s.id);
+  if (room === 'care') $('rename').value = s.name;
   if (room === 'ram') { editRam ??= ramPicker($('ram-edit'), state.host.ram_mb); editRam.set(s.ram_min_mb, s.ram_mb); }
   if (room === 'console') $('log').scrollTop = $('log').scrollHeight;
 }
@@ -227,15 +261,64 @@ async function run(button, act, id) {
   }
 }
 
-function askKill(s) {
-  $('kill-name').textContent = s.name;
+/** For what can't be taken back lightly: the name has to be typed. */
+function askName({ title, text, no, yes, name }, then) {
+  $('kill-title').textContent = title; $('kill-text').textContent = text;
+  $('kill-no').textContent = no; $('kill-yes').textContent = yes;
+  $('kill-name').textContent = name;
   $('kill-confirm').value = '';
   $('kill-yes').disabled = true;
-  $('kill-confirm').oninput = e => { $('kill-yes').disabled = e.target.value !== s.name; };
-  $('kill').onclose = () => { if ($('kill').returnValue === 'yes') call('POST', `/servers/${s.id}/kill`, { confirm: s.name }).catch(e => notice(e.message)); };
+  $('kill-confirm').oninput = e => { $('kill-yes').disabled = e.target.value !== name; };
+  $('kill').onclose = () => { if ($('kill').returnValue === 'yes') then().catch(e => notice(e.message)); };
   $('kill').returnValue = 'no';
   $('kill').showModal();
+  $('kill-confirm').focus();
 }
+const askKill = s => askName({ title: 'บังคับปิดเซิร์ฟ?', text: 'แมพส่วนที่ยังไม่ได้เซฟจะหาย และอาจทำให้แมพเสียได้ ใช้เมื่อเซิร์ฟค้างจริงๆ เท่านั้น', no: 'ไม่ปิด รอต่อ', yes: 'บังคับปิด', name: s.name },
+  () => call('POST', `/servers/${s.id}/kill`, { confirm: s.name }));
+
+// --- looking after houses
+
+$('rename-form').onsubmit = async e => {
+  e.preventDefault();
+  try { await working(e.submitter, () => call('PUT', `/servers/${selected}/name`, { name: $('rename').value })); notice('เปลี่ยนชื่อแล้ว'); } catch (err) { notice(err.message); }
+};
+$('remove').onclick = () => {
+  const s = current();
+  askName({ title: 'ลบเซิร์ฟนี้?', text: 'เซิร์ฟจะหายจากถนน แต่แมพยังเก็บไว้ในเครื่อง กู้คืนได้จากหีบพื้นที่เก็บข้อมูล', no: 'ไม่ลบ', yes: 'ลบเซิร์ฟ', name: s.name }, async () => {
+    await call('POST', `/servers/${s.id}/remove`, { confirm: s.name });
+    fileRoom.forget(s.id);
+    notice(`ลบ ${s.name} แล้ว กู้คืนได้จากหีบพื้นที่เก็บข้อมูล`);
+  });
+};
+const weight = b => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${Math.ceil(b / 2 ** 20)} MB`;
+async function loadKept() {
+  let rows;
+  try { rows = await call('GET', '/removed'); } catch { return; }
+  $('kept').hidden = !rows.length;
+  $('kept-list').replaceChildren(...rows.map(r => {
+    const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), back = document.createElement('button'), gone = document.createElement('button');
+    text.textContent = r.name; more.textContent = `${KINDS[r.kind]?.name ?? ''} ${r.version} ใช้ ${weight(r.size)}`;
+    text.append(more);
+    back.className = 'btn small go'; back.textContent = 'กู้คืน'; back.setAttribute('aria-label', `กู้คืน ${r.name}`);
+    gone.className = 'btn small halt'; gone.textContent = 'ลบถาวร'; gone.setAttribute('aria-label', `ลบ ${r.name} ถาวร`);
+    back.onclick = async () => {
+      try { await working(back, () => call('POST', `/removed/${r.id}/restore`)); $('disk-panel').hidePopover(); selected = r.id; show('home'); notice(`กู้คืน ${r.name} แล้ว`); }
+      catch (e) { $('disk-panel').hidePopover(); notice(e.message); }
+    };
+    gone.onclick = () => {
+      $('disk-panel').hidePopover();
+      askName({ title: 'ลบถาวร?', text: 'แมพ mod และ config ของเซิร์ฟนี้จะหายไปเลย กู้คืนไม่ได้อีก', no: 'เก็บไว้ก่อน', yes: 'ลบถาวร', name: r.name }, async () => {
+        notice(`กำลังลบ ${r.name}`);
+        await call('POST', `/removed/${r.id}/purge`, { confirm: r.name });
+        notice(`ลบ ${r.name} ถาวรแล้ว`);
+      });
+    };
+    li.append(text, back, gone);
+    return li;
+  }));
+}
+$('disk-panel').addEventListener('toggle', e => { if (e.newState === 'open') loadKept(); });
 
 // --- creating
 
@@ -361,6 +444,14 @@ $('momo').onclick = () => {
   chatter = setTimeout(() => { chatter = null; draw(); }, 2200);
   drawMomo(face, face === 'sleep' ? 'งืม... ขออีกห้านาที' : POKES[Math.random() * POKES.length | 0]);
 };
+let folded = localStorage.getItem('momo-folded') === 'true';
+function applyFold() {
+  $('list').hidden = folded;
+  $('fold').setAttribute('aria-expanded', !folded);
+  $('fold').setAttribute('aria-label', folded ? 'กางรายชื่อเซิร์ฟ' : 'หุบรายชื่อเซิร์ฟ');
+}
+$('fold').onclick = () => { folded = !folded; localStorage.setItem('momo-folded', folded); applyFold(); };
+applyFold();
 let still = localStorage.getItem('momo-still') ?? String(matchMedia('(prefers-reduced-motion: reduce)').matches);
 function applyMotion() {
   document.documentElement.classList.toggle('still', still === 'true' || document.hidden);
