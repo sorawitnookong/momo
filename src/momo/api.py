@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import os
 import time
 from pathlib import Path
 from typing import Annotated, Literal
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
-from . import __version__, catalog, mods
+from . import __version__, catalog, files, mods, pack
 from .access import AccessMiddleware, is_loopback
 from .auth import AVATARS, Auth, TooManyTries
 from .installer import Spec
@@ -74,6 +75,8 @@ class NewServer(Ram):
     build: str | None = Field(None, max_length=20)
     port: int = Field(ge=1024, le=65535)
     eula: bool
+    pack: str | None = Field(None, max_length=32)
+
 
 class Command(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
@@ -85,6 +88,16 @@ class Command(BaseModel):
         if not v or any(ord(c) < 32 for c in v):
             raise ValueError("one line only")
         return v
+
+
+class FileAt(BaseModel):
+    path: str = Field(max_length=400)
+    stamp: str = Field(max_length=64)
+
+
+class FileText(FileAt):
+    text: str = Field(max_length=files.MAX_BYTES)
+    force: bool = False
 
 
 class Kill(BaseModel):
@@ -169,6 +182,10 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     @app.exception_handler(ServerError)
     async def _server_error(_, e):
         return JSONResponse({"detail": str(e)}, 409)
+
+    @app.exception_handler(pack.PackError)
+    async def _pack_error(_, e):
+        return JSONResponse({"detail": str(e)}, 422)
 
     @app.exception_handler(DownloadError)
     async def _download_error(_, e):
@@ -279,12 +296,28 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
             cache[key] = (time.monotonic(), await catalog.builds(m.client, kind, version))
         return cache[key][1]
 
+    @app.post("/api/packs")
+    async def add_pack(request: Request, m: Manager = Depends(signed_in)):
+        length = request.headers.get("content-length", "")
+        if not length.isascii() or not length.isdigit():
+            raise HTTPException(411, "ไม่รู้ขนาดไฟล์ ลองใหม่อีกครั้ง")
+        pid, found = await m.add_pack(request.stream(), int(length))
+        return {"id": pid} | pack.view(found)
+
+    @app.delete("/api/packs/{pid}")
+    async def drop_pack(pid: str, m: Manager = Depends(signed_in)):
+        m.drop_pack(pid)
+        return {"ok": True}
+
     @app.post("/api/servers")
     async def create(body: NewServer, m: Manager = Depends(signed_in)):
         if not body.eula:
             raise HTTPException(422, "ต้องยอมรับ Minecraft EULA ก่อน")
         fits(body.ram_mb)
-        return {"id": m.create(Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port, body.build))}
+        if body.pack and mods.FOLDERS.get(body.kind) != "mods":
+            raise HTTPException(422, "Server Pack ใช้ได้กับ NeoForge, Forge หรือ Fabric")
+        spec = Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port, body.build)
+        return {"id": m.create(spec, body.pack)}
 
     @app.put("/api/servers/{sid}/ram")
     async def set_ram(sid: str, body: Ram, m: Manager = Depends(signed_in)):
@@ -347,6 +380,29 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     async def remove_mod(sid: str, name: str, m: Manager = Depends(signed_in)):
         mods.remove(m.get(sid), name)
         return mods.listing(m.get(sid))
+
+    @app.get("/api/servers/{sid}/files")
+    async def list_files(sid: str, m: Manager = Depends(signed_in)):
+        return files.listing(m.get(sid))
+
+    @app.get("/api/servers/{sid}/file")
+    async def read_file(sid: str, path: str, m: Manager = Depends(signed_in)):
+        return files.read(m.get(sid), path)
+
+    @app.put("/api/servers/{sid}/file")
+    async def save_file(sid: str, body: FileText, m: Manager = Depends(signed_in)):
+        return files.save(m.get(sid), body.path, body.text, body.stamp, body.force)
+
+    @app.post("/api/servers/{sid}/file/undo")
+    async def undo_file(sid: str, body: FileAt, m: Manager = Depends(signed_in)):
+        return files.undo(m.get(sid), body.path, body.stamp)
+
+    @app.post("/api/servers/{sid}/folder")
+    async def open_folder(sid: str, request: Request, m: Manager = Depends(signed_in)):
+        if not is_loopback(request.client.host):
+            raise HTTPException(403, "เปิดโฟลเดอร์ได้จากเครื่องที่รัน Momo เท่านั้น")
+        os.startfile(m.get(sid).folder / "files")
+        return {"ok": True}
 
     @app.websocket("/api/ws")
     async def live(ws: WebSocket):

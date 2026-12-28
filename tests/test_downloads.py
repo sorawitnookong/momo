@@ -161,6 +161,7 @@ def test_start_arguments(tmp_path):
     exe.parent.mkdir(parents=True)
     exe.touch()
     m = Manager(tmp_path, None)
+    assert "-XX:-UseBASE64Intrinsics" in m.argv({"java": 21, "ram_mb": 2048})
     assert m.argv({"java": 21, "ram_mb": 2048})[-3:] == ["-jar", "server.jar", "nogui"]  # made by phase 1
     assert m.argv({"java": 21, "ram_mb": 2048, "launch": ["@a.txt", "nogui"]})[-2:] == ["@a.txt", "nogui"]
 

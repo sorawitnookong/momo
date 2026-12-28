@@ -1,4 +1,4 @@
-"""Starts Momo and opens its page. It has no window or icon of its own: the page closes it."""
+"""Starts Momo and opens its page. An icon by the clock shows it is running; that or the page closes it."""
 
 import argparse
 import ctypes
@@ -16,6 +16,7 @@ from . import config
 from .api import create_app
 from .manager import AlreadyRunning, lock
 from .server import port_free
+from .tray import show
 
 
 def complain(text: str) -> None:
@@ -42,7 +43,7 @@ def main() -> None:
     except AlreadyRunning:
         if config.read_json(home / "running.json") != this_copy():
             complain("มี Momo อีกตัวเปิดค้างอยู่ ตัวที่เพิ่งกดเลยยังไม่ได้เปิด\n\n"
-                     "ปิดตัวเดิมก่อน (กดรูปบัญชีขวาบนในหน้าเว็บ > ปิด Momo) แล้วเปิดตัวนี้อีกครั้ง")
+                     "ปิดตัวเดิมก่อน (คลิกขวาที่ไอคอน Momo ข้างนาฬิกา > ปิด Momo) แล้วเปิดตัวนี้อีกครั้ง")
         elif not args.no_browser:
             webbrowser.open(url)
         return
@@ -74,7 +75,17 @@ def main() -> None:
         print(f"Momo: {url}  (Ctrl+C ปิด)")
     if not args.no_browser:
         threading.Thread(target=open_page, daemon=True).start()
-    web.run()
+
+    def running() -> int:
+        manager = getattr(app.state, "manager", None)  # not there until the web side is up
+        return sum(s.running for s in list(manager.servers.values())) if manager else 0
+
+    tray = show(url, running, lambda: web.should_exit, app.state.quit)
+    try:
+        web.run()
+    finally:
+        if tray:
+            tray.stop()
     held.close()
 
 

@@ -1,4 +1,6 @@
+import io
 import socket
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,12 +65,19 @@ def test_everything_needs_a_login(app):
         assert c.put("/api/servers/x/mods/a.jar", content=b"x").status_code == 401
         assert c.delete("/api/servers/x/mods/a.jar").status_code == 401
         assert c.post("/api/servers/x/mods/a.jar/toggle").status_code == 401
+        assert c.get("/api/servers/x/files").status_code == 401
+        assert c.get("/api/servers/x/file?path=a").status_code == 401
+        assert c.put("/api/servers/x/file", json={}).status_code == 401
+        assert c.post("/api/servers/x/file/undo", json={}).status_code == 401
+        assert c.post("/api/servers/x/folder").status_code == 401
+        assert c.post("/api/packs", content=b"x").status_code == 401
+        assert c.delete("/api/packs/x").status_code == 401
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("ws://127.0.0.1:8780/api/ws", headers={"host": "127.0.0.1:8780"}) as ws:
                 ws.receive_json()
 
 
-def test_create_and_guards(app, tmp_path):
+def test_create_and_guards(app, tmp_path, monkeypatch):
     with browser(app) as c:
         c.post("/api/setup", json={"password": "long enough"})
         new = {"name": "บ้าน", "kind": "vanilla", "version": "1.21.1", "ram_min_mb": 1024, "ram_mb": 1024, "port": 25565, "eula": False}
@@ -89,6 +98,20 @@ def test_create_and_guards(app, tmp_path):
         assert c.post(f"/api/servers/{sid}/kill", json={"confirm": "wrong"}).status_code == 422
         assert c.post(f"/api/servers/{sid}/stop").status_code == 409
         assert c.put(f"/api/servers/{sid}/ram", json={"ram_min_mb": 1024, "ram_mb": 2048}).status_code == 200
+        path = f"/api/servers/{sid}/file"
+        assert c.get(path + "s").json() == ["server.properties"]
+        f = c.get(path, params={"path": "server.properties"}).json()
+        assert "motd=บ้าน" in f["text"] and "rcon.p" not in f["text"]
+        saved = c.put(path, json={"path": f["path"], "stamp": f["stamp"], "text": f["text"] + "pvp=false\n"}).json()
+        assert "pvp=false" in saved["text"] and saved["undo"] == 1
+        assert c.put(path, json={"path": f["path"], "stamp": f["stamp"], "text": "x"}).status_code == 409
+        assert c.post(path + "/undo", json={"path": f["path"], "stamp": saved["stamp"]}).json()["text"] == f["text"]
+        opened = []
+        monkeypatch.setattr("os.startfile", opened.append)
+        assert c.post(f"/api/servers/{sid}/folder").status_code == 200 and opened == [tmp_path / "servers" / sid / "files"]
+        with browser(app, "192.168.1.3") as other:
+            other.post("/api/login", json={"password": "long enough"})
+            assert other.post(f"/api/servers/{sid}/folder").status_code == 403 and len(opened) == 1
         bell = c.get("/api/notices").json()
         assert [n["kind"] for n in bell["items"]] == ["ready"] and bell["seen"] == 0
         c.post("/api/notices/seen", json={"upto": 99})
@@ -127,3 +150,20 @@ def test_account(app):
         assert phone.post("/api/login", json={"password": "brand new one"}).status_code == 200
         assert c.post("/api/account/logout-others").json()["sessions"] == 1
         assert phone.get("/api/account").status_code == 401
+
+
+def test_packs(app, tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mods/a.jar", "x")
+        z.writestr("neoforge-21.1.10-installer.jar", "x")
+    new = {"name": "a", "kind": "neoforge", "version": "1.21.1", "ram_min_mb": 1024, "ram_mb": 1024, "port": 25565, "eula": True}
+    with browser(app) as c:
+        c.post("/api/setup", json={"password": "long enough"})
+        assert c.post("/api/packs", content=b"junk").status_code == 422
+        got = c.post("/api/packs", content=buf.getvalue()).json()
+        assert (got["kind"], got["version"], got["build"], got["mods"]) == ("neoforge", "1.21.1", "21.1.10", 1)
+        assert c.post("/api/servers", json=new | {"pack": got["id"], "kind": "paper"}).status_code == 422
+        assert c.post("/api/servers", json=new | {"pack": "nope"}).status_code == 409
+        assert c.delete(f"/api/packs/{got['id']}").status_code == 200
+        assert not list((tmp_path / "uploads").iterdir())

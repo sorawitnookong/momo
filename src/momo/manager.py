@@ -5,6 +5,7 @@ import logging
 import msvcrt
 import secrets
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -15,6 +16,7 @@ from .config import read_json
 from .installer import Spec, install
 from .net import DownloadError
 from .notices import Notices
+from .pack import SAFE_FLAG, Found, PackError, SPARE, inspect
 from .server import Server, ServerError
 
 log = logging.getLogger(__name__)
@@ -46,17 +48,20 @@ class Manager:
         self.servers: dict[str, Server] = {}
         self.installs: dict[str, dict] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self.packs: dict[str, Path] = {}  # uploaded, waiting to become a server
 
     def argv(self, r: dict) -> list[str]:
         exe = java.find(r["java"], self.home / "java")
         if not exe:
             raise ServerError(f"ไม่เจอ Java {r['java']} ในโฟลเดอร์ของ Momo")
         low = [f"-Xms{r['ram_min_mb']}M"] if r.get("ram_min_mb") else []
-        return [str(exe), *low, f"-Xmx{r['ram_mb']}M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+        return [str(exe), *low, f"-Xmx{r['ram_mb']}M", SAFE_FLAG,  # CVE-2026-114938: a Java kept from before the fix stays safe
+                "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
                 *r.get("launch", ["-jar", "server.jar", "nogui"])]
 
     def load(self) -> None:
         shutil.rmtree(self.home / "staging", ignore_errors=True)  # installs cut off last time
+        shutil.rmtree(self.home / "uploads", ignore_errors=True)
         for path in sorted((self.home / "servers").glob("*/momo.json")):
             try:
                 self._add(read_json(path)).adopt()
@@ -85,7 +90,39 @@ class Manager:
                 raise ServerError(f"{other.record['name']} ใช้ port {s.record['port']} อยู่ ปิดตัวนั้นก่อนนะ")
         s.start()
 
-    def create(self, spec: Spec) -> str:
+    async def add_pack(self, chunks, length: int) -> tuple[str, Found]:
+        folder, pid = self.home / "uploads", secrets.token_hex(8)
+        folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(folder).free < length + SPARE:
+            raise PackError("พื้นที่ในเครื่องไม่พอเก็บ zip นี้")
+        path, size = folder / f"{pid}.zip", 0
+        try:
+            with open(path, "xb") as f:
+                async for chunk in chunks:
+                    size += len(chunk)
+                    if size > length:
+                        raise PackError("ไฟล์ที่ส่งมาไม่ครบ ลองใหม่อีกครั้ง")
+                    f.write(chunk)
+            if size != length:
+                raise PackError("ไฟล์ที่ส่งมาไม่ครบ ลองใหม่อีกครั้ง")
+            found = await asyncio.to_thread(inspect, path)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        for old in list(self.packs):
+            self.drop_pack(old)
+        self.packs[pid] = path
+        return pid, found
+
+    def drop_pack(self, pid: str) -> None:
+        if path := self.packs.pop(pid, None):
+            path.unlink(missing_ok=True)
+
+    def create(self, spec: Spec, pid: str | None = None) -> str:
+        if pid:
+            if pid not in self.packs:
+                raise ServerError("ไม่เจอไฟล์ pack แล้ว ลากมาใส่ใหม่อีกครั้งนะ")
+            spec = replace(spec, pack=self.packs.pop(pid))
         sid = secrets.token_hex(4)
         used = {s.record["rcon_port"] for s in self.servers.values()}
         used |= {s.record["port"] for s in self.servers.values()} | {spec.port}
@@ -113,9 +150,9 @@ class Manager:
             del self.installs[sid]
             self._add(record)
             self.notices.add("ready", f"สร้าง {spec.name} เสร็จแล้ว", sid)
-        except (DownloadError, OSError) as e:
+        except (DownloadError, PackError, OSError) as e:
             log.warning("install failed: %r", e)
-            reason = str(e) if isinstance(e, DownloadError) else "เขียนไฟล์ไม่ได้ เช็กพื้นที่ว่างในเครื่อง"
+            reason = str(e) if isinstance(e, (DownloadError, PackError)) else "เขียนไฟล์ไม่ได้ เช็กพื้นที่ว่างในเครื่อง"
             info.update(state="failed", reason=reason)
         except Exception:
             log.exception("install failed")
@@ -123,6 +160,8 @@ class Manager:
         finally:
             if info["state"] == "failed":
                 self.notices.add("failed", f"สร้าง {spec.name} ไม่สำเร็จ", sid)
+            if spec.pack:
+                spec.pack.unlink(missing_ok=True)
             self._tasks.pop(sid, None)
             self.on_change()
 

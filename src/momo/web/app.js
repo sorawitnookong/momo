@@ -1,7 +1,9 @@
 import * as corner from './corner.js';
+import * as fileRoom from './files.js';
 import { KINDS } from './houses.js';
 import * as modRoom from './mods.js';
 import { burstFrom, play, working } from './motion.js';
+import * as packs from './packs.js';
 import { drawKinds, drawVersions, gb, ramPicker } from './picker.js';
 import { drawChest, drawMomo, drawStack, drawStreet, place, pulse } from './scene.js';
 
@@ -10,7 +12,7 @@ const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้
 const POKES = ['ฮึบ!', 'จั๊กจี้นะ', 'วันนี้ขุดเพชรกันไหม'];
 let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell: { unread: 0, latest: 0 } }, selected = null, view = 'home', before = {};
 let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
-const draft = { kind: 'neoforge', version: null, build: null };
+const draft = { kind: 'neoforge', version: null, build: null, want: null };  // want: what a dropped pack asks for
 let newRam = null, editRam = null;
 const guesses = new Map();  // what a press should lead to, shown until the server says so itself
 
@@ -28,6 +30,7 @@ async function call(method, path, body) {
 
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
+const openFiles = fileRoom.setup(call, notice);
 const { load: loadMe } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
 const current = () => state.servers.find(s => s.id === selected);
 
@@ -52,7 +55,7 @@ async function enter() {
   try { s = await call('GET', '/session'); } catch { return setTimeout(enter, 3000); }
   $('gate').hidden = s.signed_in;
   $('world').hidden = !s.signed_in;
-  $('quit').hidden = !s.can_setup;  // only on the PC that runs Momo
+  $('quit').hidden = $('open-folder').hidden = !s.can_setup;  // only on the PC that runs Momo
   if (s.signed_in) { loadMe(); return connect(); }
   const setup = s.needs_setup;
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
@@ -181,7 +184,7 @@ function draw() {
 }
 
 function drawRoom(s) {
-  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['ram', 'ram-room']]) {
+  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['files', 'file-room'], ['ram', 'ram-room']]) {
     $(box).hidden = room !== name;
     $('tab-' + name).setAttribute('aria-selected', room === name);
     $('tab-' + name).tabIndex = room === name ? 0 : -1;
@@ -193,6 +196,7 @@ function drawRoom(s) {
   if (key === shownRoom) return;
   shownRoom = key;
   if (room === 'mods') openMods(s.id);
+  if (room === 'files') openFiles(s.id);
   if (room === 'ram') { editRam ??= ramPicker($('ram-edit'), state.host.ram_mb); editRam.set(s.ram_min_mb, s.ram_mb); }
   if (room === 'console') $('log').scrollTop = $('log').scrollHeight;
 }
@@ -262,11 +266,13 @@ async function loadBuilds() {
   try {
     const { builds, best } = await call('GET', `/builds?kind=${kind}&version=${encodeURIComponent(version)}`);
     if (!same()) return;
-    draft.build = best;
+    const asked = draft.want?.version === version ? draft.want.build : null, first = builds.includes(asked) ? asked : best;
+    if (asked && first !== asked) $('pack-error').textContent = `ไม่เจอ ${KINDS[kind].name} ${asked} ที่ pack นี้ใช้ เลือกตัวใกล้เคียงให้แล้ว เช็กก่อนสร้างนะ`;
+    draft.build = first;
     const pick = v => { draft.build = v; };
     const some = builds.slice(0, FEW);
-    if (best && !some.includes(best)) some.push(best);
-    drawVersions($('builds'), some, best, pick, 'build', best);
+    for (const v of [best, first]) if (v && !some.includes(v)) some.push(v);
+    drawVersions($('builds'), some, first, pick, 'build', best);
     if (!builds.length) $('builds').replaceChildren('เวอร์ชันนี้ยังไม่มีตัวเสถียร เลือกเวอร์ชันอื่นก่อนนะ');
     $('all-builds').hidden = builds.length <= some.length;
     $('all-builds').textContent = `ดูทั้งหมด ${builds.length} ตัว`;
@@ -283,12 +289,29 @@ async function loadVersions() {
   try {
     const list = await call('GET', '/versions?kind=' + kind);
     if (kind !== draft.kind) return;  // another house was picked meanwhile
-    draft.version = list.includes(KINDS[kind].pick) ? KINDS[kind].pick : list[0];
+    const asked = draft.want?.version;
+    if (asked && !list.includes(asked)) $('pack-error').textContent = `Momo ไม่มี Minecraft ${asked} แบบ ${KINDS[kind].name} ที่ pack นี้ใช้`;
+    draft.version = list.includes(asked) ? asked : list.includes(KINDS[kind].pick) ? KINDS[kind].pick : list[0];
     drawVersions($('versions'), list, draft.version, v => { draft.version = v; draw(); loadBuilds(); });
     draw();
     loadBuilds();
   } catch (e) { if (kind === draft.kind) $('versions').replaceChildren(e.message); }
 }
+
+function pickKind(kind) {
+  draft.kind = kind;
+  drawKinds($('kinds'), kind, k => { draft.kind = k; draft.want = null; loadVersions(); pulse('hop', 800); });
+  loadVersions();
+}
+
+const pack = packs.setup(call, p => {
+  draft.want = p.version ? p : null;
+  const f = $('create').elements;
+  if (!f.name.value) f.name.value = p.name;
+  if (p.ram_mb) { const most = state.host.ram_mb - 1024; newRam.set(Math.min(2048, p.ram_mb, most), Math.min(p.ram_mb, most)); }
+  if (p.kind) pickKind(p.kind);
+  pulse('hop', 800);
+}, () => { draft.want = null; });
 
 function show(next) {
   const fresh = view !== next;
@@ -297,9 +320,8 @@ function show(next) {
   draw();
   if (view !== 'create' || !fresh) return;
   $('create-error').textContent = '';
-  drawKinds($('kinds'), draft.kind, k => { draft.kind = k; loadVersions(); pulse('hop', 800); });
   if (!newRam) { newRam = ramPicker($('ram-new'), state.host.ram_mb); newRam.set(2048, Math.min(4096, state.host.ram_mb - 1024)); }
-  loadVersions();
+  pickKind(draft.kind);
   scrollTo(0, 0);
 }
 
@@ -307,9 +329,12 @@ $('create').onsubmit = async e => {
   e.preventDefault();
   const f = e.target.elements;
   $('create-error').textContent = '';
+  if (pack.busy()) { $('create-error').textContent = 'รอ pack อัปโหลดเสร็จก่อนนะ'; return; }
+  if (pack.id() && ['vanilla', 'paper'].includes(draft.kind)) { $('create-error').textContent = 'Server Pack ใช้ได้กับ NeoForge, Forge หรือ Fabric'; return; }
   if (!draft.version) { $('create-error').textContent = 'เลือกเวอร์ชันก่อนนะ'; return; }
   try {
-    const { id } = await working(e.submitter, () => call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, build: draft.build, ...newRam.get(), port: +f.port.value, eula: f.eula.checked }));
+    const { id } = await working(e.submitter, () => call('POST', '/servers', { name: f.name.value, kind: draft.kind, version: draft.version, build: draft.build, ...newRam.get(), port: +f.port.value, eula: f.eula.checked, pack: pack.id() }));
+    pack.used();
     burstFrom(e.submitter);
     f.name.value = ''; f.eula.checked = false;
     selected = id;

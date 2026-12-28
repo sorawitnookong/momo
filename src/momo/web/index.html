@@ -70,7 +70,7 @@
           <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
           <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
           <div id="rooms">
-            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button></div>
+            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button></div>
             <div id="console" role="tabpanel" aria-labelledby="tab-console">
               <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
               <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
@@ -80,11 +80,35 @@
               <p class="hint" id="mods-hint"></p>
               <ul class="shelf" id="shelf"></ul>
             </div>
+            <div id="file-room" role="tabpanel" aria-labelledby="tab-files" hidden>
+              <div class="cabinet" id="cabinet">
+                <div class="drawer">
+                  <label class="sr" for="file-search">ค้นหาไฟล์</label><input id="file-search" type="search" placeholder="ค้นหาชื่อไฟล์หรือชื่อ mod" autocomplete="off" spellcheck="false">
+                  <p class="hint" id="file-count" role="status"></p>
+                  <ul class="paths" id="paths"></ul>
+                  <button class="btn small" id="open-folder" hidden>เปิดโฟลเดอร์</button>
+                </div>
+                <div class="desk">
+                  <p id="file-none" class="hint">เลือกไฟล์ที่อยากแก้</p>
+                  <div id="file-open" hidden>
+                    <div class="file-head"><button class="btn small" id="file-back">ไฟล์ทั้งหมด</button><b id="file-name"></b></div>
+                    <textarea class="cave" id="file-text" aria-labelledby="file-name" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+                    <p class="hint" id="file-note" role="status"></p>
+                    <div class="row"><button class="btn go" id="file-save">เซฟ</button><button class="btn" id="file-undo">ย้อนกลับ</button><button class="btn" id="file-reload">โหลดใหม่</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <form id="ram-room" role="tabpanel" aria-labelledby="tab-ram" hidden><div id="ram-edit"></div><div class="row"><button class="btn go">บันทึก RAM</button></div></form>
           </div>
         </div>
       </div>
       <form id="create" class="create" hidden>
+        <fieldset><legend>มี Server Pack อยู่แล้วไหม</legend>
+          <label class="drop" id="pack-drop"><input type="file" id="pack-file" accept=".zip" class="sr"><b id="pack-text">ใส่ Server Pack</b><span id="pack-tip">ลากไฟล์ .zip มาวาง หรือกดเลือกไฟล์ ถ้าไม่มีก็เลือกบ้านข้างล่างได้เลย</span><progress id="pack-bar" max="1" hidden></progress></label>
+          <div class="pack-got" id="pack-got" hidden><div><b id="pack-name"></b><p class="hint" id="pack-about"></p></div><button type="button" class="btn small" id="pack-off">ไม่ใช้ pack นี้</button></div>
+          <p class="error" id="pack-error" role="alert"></p>
+        </fieldset>
         <fieldset><legend>อยากได้บ้านแบบไหน</legend><div class="kinds" id="kinds"></div></fieldset>
         <fieldset><legend>Minecraft เวอร์ชันไหน</legend><div class="blocks" id="versions"></div></fieldset>
         <fieldset id="build-pick" hidden><legend id="build-title"></legend><div class="blocks" id="builds"></div><button type="button" class="btn small" id="all-builds" hidden></button></fieldset>
