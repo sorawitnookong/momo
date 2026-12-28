@@ -20,7 +20,7 @@ function ago(at) {
   return new Date(at * 1000).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-export function setup(call, { goTo, relogin }) {
+export function setup(call, { goTo, relogin, ask }) {
   const news = async () => {
     const { items, seen } = await call('GET', '/notices');
     $('bell-clear').hidden = !items.length;
@@ -59,7 +59,6 @@ export function setup(call, { goTo, relogin }) {
   };
   const load = () => call('GET', '/account').then(me).catch(() => {});
   const doing = (button, work, done) => working(button, () => work().then(() => { note(done); burstFrom(button); }, e => { note(e.message); play($('me-note'), 'nudge'); }));
-  $('me-panel').addEventListener('toggle', e => { note(''); if (e.newState === 'open') load(); });
   $('me-form').onsubmit = e => {
     e.preventDefault();
     const f = e.target.elements;
@@ -74,31 +73,40 @@ export function setup(call, { goTo, relogin }) {
   };
   $('others').onclick = e => doing(e.currentTarget, () => call('POST', '/account/logout-others').then(me), 'ให้เครื่องอื่นออกหมดแล้ว');
   $('logout').onclick = () => call('POST', '/logout').then(() => location.reload(), e => note(e.message));
-  const guest = name => { $('me-pic').innerHTML = face('melly'); $('me-name').textContent = name; $('me').setAttribute('aria-label', `บัญชี Momo ของ ${name}`); };
-  people(call);
-  return { load, guest };
+  const guest = (name, role) => { friend = true; $('me-role').textContent = `${name} เป็น${role === 'helper' ? 'ผู้ช่วย' : ' User'}`; $('me-pic').innerHTML = face('melly'); $('me-name').textContent = name; $('me').setAttribute('aria-label', `บัญชี Momo ของ ${name}`); };
+  let friend = false;
+  const loadPeople = people(call, ask);
+  const open = () => { note(''); if (!friend) { load(); loadPeople(); } };
+  return { load, guest, open };
 }
 
 /** The admin's list of friends who may use Momo. */
-function people(call) {
+function people(call, ask) {
   const say = t => { $('people-note').textContent = t; };
   const show = data => {
     $('radmin-on').checked = data.radmin;
     $('people-link').textContent = !data.radmin ? 'ตอนนี้ปิดอยู่ เข้าได้แค่คนในบ้าน'
       : data.here ? `ให้เพื่อนเปิด http://${data.here}:${location.port || 80}/ เข้าได้เฉพาะเพื่อนที่ใส่ IP ไว้` : 'เครื่องนี้ยังไม่ได้เปิด Radmin VPN เพื่อนเลยยังเข้าไม่ได้';
     $('people-list').replaceChildren(...data.people.map(p => {
-      const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), out = document.createElement('button');
+      const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), out = document.createElement('button'), role = document.createElement('select');
       text.textContent = p.name; more.textContent = p.ip || 'เข้าได้เฉพาะในบ้าน';
       text.append(more);
       out.type = 'button'; out.className = 'btn small halt'; out.textContent = 'เอาออก'; out.setAttribute('aria-label', `เอา ${p.name} ออก`);
       out.onclick = () => act(out, () => call('DELETE', `/users/${p.id}`), `${p.name} เข้าไม่ได้แล้ว`);
-      li.append(text, out);
+      for (const [value, name] of [['user', 'User'], ['helper', 'ผู้ช่วย']]) role.add(new Option(name, value, false, p.role === value));
+      role.setAttribute('aria-label', `ระดับของ ${p.name}`);
+      role.onchange = () => {
+        const want = role.value, set = () => act(role, () => call('PUT', `/users/${p.id}/role`, { role: want }), `${p.name} เป็น${want === 'helper' ? 'ผู้ช่วย' : ' User'} แล้ว`).then(ok => { if (!ok) role.value = p.role; });
+        if (want === 'user') return set();
+        role.value = p.role;  // stays as it was unless they say yes
+        ask({ title: `ให้ ${p.name} เป็นผู้ช่วย?`, text: 'ผู้ช่วยใส่ mod ได้ ซึ่งเท่ากับรันโปรแกรมอะไรก็ได้บนเครื่องนี้ รวมถึงอ่านไฟล์ส่วนตัว ให้เฉพาะคนที่ไว้ใจมากๆ', yes: 'ให้เป็นผู้ช่วย' }, set);
+      };
+      li.append(text, role, out);
       return li;
     }));
   };
   const act = (button, work, done) => { say(''); return working(button, () => work().then(data => { show(data); say(done); return true; }, e => { say(e.message); return false; })); };
   const load = () => call('GET', '/users').then(show, e => say(e.message));
-  $('people').addEventListener('toggle', () => { say(''); if ($('people').open) load(); });
   $('radmin-on').onchange = async e => {
     const on = e.target.checked;
     try { show(await call('PUT', '/users/radmin', { on })); say(on ? 'เปิดแล้ว' : 'ปิดแล้ว'); } catch (err) { e.target.checked = !on; say(err.message); }
@@ -108,6 +116,7 @@ function people(call) {
     const form = e.target, f = form.elements;
     if (await act(e.submitter, () => call('POST', '/users', { name: f.name.value, password: f.password.value, ip: f.ip.value }), `เพิ่ม ${f.name.value} แล้ว ส่งชื่อกับรหัสให้เพื่อนได้เลย`)) form.reset();
   };
+  return () => { say(''); return load(); };
 }
 
 export function drawBell(bell) {

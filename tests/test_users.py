@@ -5,6 +5,8 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from momo.api import for_friends
+from momo.auth import Tries
+from momo.users import Users
 from test_api import BASE, app, browser  # noqa: F401
 
 HOME, AWAY, STRANGER = "192.168.1.3", "26.1.2.3", "26.1.2.4"
@@ -59,11 +61,20 @@ def test_the_admin_can_never_come_in_over_radmin(app, admin):  # noqa: F811
     assert away.get("/api/account").status_code == 401
 
 
-def test_a_friend_reaches_only_what_friends_may(app, admin):  # noqa: F811
-    admin.post("/api/users", json=FRIEND)
-    c = browser(app, HOME)
-    assert sign_in(c) == 200
-    may, seen = {"/api/servers/{sid}/" + x for x in ("start", "stop", "restart", "backups")}, 0
+MAY = {"POST " + x for x in ("start", "stop", "restart", "backups")} | {"GET backups"}
+HELP = MAY | {"GET log", "POST command", "PUT ram", "POST backups/{bid}/restore", "GET mods", "PUT mods/{name}",
+              "POST mods/{name}/toggle", "DELETE mods/{name}", "GET files", "GET files/search", "GET file", "PUT file",
+              "POST file/undo"}
+BUILD = {"GET /api/versions", "GET /api/builds", "POST /api/packs", "DELETE /api/packs/{pid}", "POST /api/servers",
+         "DELETE /api/servers/{sid}"}
+
+
+@pytest.mark.parametrize("role,may", [("user", MAY), ("helper", HELP)])
+def test_each_role_reaches_only_its_own(app, admin, role, may):  # noqa: F811
+    admin.post("/api/users", json=FRIEND | {"role": role})
+    c, seen = browser(app, HOME), 0
+    assert sign_in(c) == 200 and c.get("/api/session").json()["role"] == role
+    allowed = {x.replace(" ", " /api/servers/{sid}/") for x in may} | (BUILD if role == "helper" else set())
     for route in app.routes:
         path = getattr(route, "path", "")
         if not path.startswith("/api/") or path in ("/api/session", "/api/setup", "/api/login", "/api/logout", "/api/ws"):
@@ -71,8 +82,34 @@ def test_a_friend_reaches_only_what_friends_may(app, admin):  # noqa: F811
         for method in route.methods - {"HEAD"}:
             seen += 1
             code = c.request(method, re.sub(r"\{\w+\}", "x", path), json={}).status_code
-            assert (code != 403) is (path in may), (method, path, code)
+            assert (code != 403) is (f"{method} {path}" in allowed), (method, path, code)
     assert seen > 35
+
+
+def test_a_helper_at_work_and_back_to_user(app, admin, tmp_path):  # noqa: F811
+    server(app, tmp_path)
+    (tmp_path / "servers/aa/files/ops.json").write_text("[]")
+    person = admin.post("/api/users", json=FRIEND).json()["people"][0]
+    assert person["role"] == "user" and admin.put(f"/api/users/{person['id']}/role", json={"role": "admin"}).status_code == 422
+    c = browser(app, HOME)
+    sign_in(c)
+    at = "/api/servers/aa/file"
+    assert c.get(at, params={"path": "ops.json"}).status_code == 403
+    admin.put(f"/api/users/{person['id']}/role", json={"role": "helper"})  # counts at once, without signing in again
+    f = c.get(at, params={"path": "ops.json"}).json()
+    assert c.put(at, json={"path": "ops.json", "stamp": f["stamp"], "text": "[ ]"}).status_code == 200
+    assert "Mint แก้ ops.json ใน House" in [n["text"] for n in admin.get("/api/notices").json()["items"]]
+    assert c.post("/api/servers/aa/backups", json={"drop": "x"}).status_code == 403
+    with c.websocket_connect(WS, headers=HEAD) as ws:
+        m = ws.receive_json()
+        assert m["role"] == "helper" and "reason" in m["servers"][0] and m["host"]["disks"] == [] and "rcon" not in str(m)
+    admin.put(f"/api/users/{person['id']}/role", json={"role": "user"})
+    assert c.get(at, params={"path": "ops.json"}).status_code == 403
+
+
+def test_accounts_from_before_roles_stay_users(tmp_path):
+    (tmp_path / "users.json").write_text(json.dumps({"radmin": False, "people": [{"id": "a", "name": "Old", "ip": "", "salt": "00", "hash": "00"}]}))
+    assert Users(tmp_path / "users.json", Tries()).view()["people"][0]["role"] == "user"
 
 
 def test_a_friend_at_work(app, admin, tmp_path, monkeypatch):  # noqa: F811

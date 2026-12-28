@@ -406,7 +406,16 @@ textarea.cave { display: block; width: 100%; height: 420px; border: 0; resize: v
 @media (max-width: 560px) { #backup-list li { flex-wrap: wrap; gap: 8px; } #backup-list li span { flex-basis: 100%; } }
 @media (max-width: 820px) { .tabs { flex-wrap: wrap; } .tabs button { flex: 1 0 auto; } }
 
-/* Friends: what only the admin may touch isn't shown to them (the server refuses it anyway) */
-.guest .boss { display: none !important; }
-#people h3 { margin: 6px 0 0; font-size: 1rem; } #people small { display: block; font-weight: 500; } #people p { margin: 6px 0; }
-#people .check { display: flex; align-items: center; gap: 10px; margin-top: 12px; } #people-link { overflow-wrap: anywhere; }
+/* Friends: what they may not touch isn't shown to them (the server refuses it anyway) */
+.friend:not(.helper) .boss, .helper .boss:not(.aide) { display: none !important; }
+
+/* Accounts */
+.account { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 1.4fr); gap: 16px 40px; padding: 22px; border-radius: 10px; background: #fff1f5; border-top: 6px solid var(--cave); }
+.friend .account { grid-template-columns: 1fr; }
+.account h2 { margin-bottom: 10px; font-size: 1.2rem; } .account h3 { margin: 8px 0 0; font-size: 1.05rem; }
+.account form { display: grid; gap: 10px; max-width: 460px; } .account form label { display: grid; gap: 4px; font-weight: 600; }
+.account details { margin-top: 12px; } .account small { display: block; font-weight: 500; } .account .row { flex-wrap: wrap; }
+#people .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; } #people .hint { margin: 8px 0; overflow-wrap: anywhere; }
+#people-list select { width: auto; min-height: 38px; padding: 4px 10px; font-weight: 600; }
+@media (max-width: 820px) { .account { grid-template-columns: 1fr; padding: 16px; } }
+@media (max-width: 560px) { #people-list li { flex-wrap: wrap; gap: 8px; } #people-list li span { flex-basis: 100%; } }

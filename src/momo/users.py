@@ -1,4 +1,5 @@
-"""Friends' accounts. They can look, start, stop and back up; everything else is the admin's.
+"""Friends' accounts. A user can look, start, stop and back up. A helper can also change mods, files and
+settings, which amounts to running programs on this PC. Accounts and deleting servers stay the admin's.
 
 Coming in over Radmin VPN also needs the switch on and the address the admin wrote down for that friend.
 """
@@ -15,6 +16,7 @@ from .auth import SESSION_SECONDS, Tries, hashed, matches
 from .config import read_json, write_json
 
 MOST = 30
+ROLES = ("user", "helper")
 
 
 class UserError(Exception):
@@ -26,7 +28,7 @@ class Users:
         self.path, self.tries, self.clock = path, tries, clock
         saved = read_json(path, {})
         self.radmin: bool = saved.get("radmin", False)
-        self.people: list[dict] = saved.get("people", [])
+        self.people: list[dict] = [{"role": "user"} | p for p in saved.get("people", [])]
         self.sessions: dict[str, tuple[str, float]] = {}
 
     def _save(self) -> None:
@@ -81,13 +83,13 @@ class Users:
     def view(self) -> dict:
         here = [a.address for found in psutil.net_if_addrs().values() for a in found if is_radmin(a.address)]
         return {"radmin": self.radmin, "here": here[0] if here else None,
-                "people": [{k: p[k] for k in ("id", "name", "ip")} for p in self.people]}
+                "people": [{k: p[k] for k in ("id", "name", "ip", "role")} for p in self.people]}
 
     def set_radmin(self, on: bool) -> None:
         self.radmin = on
         self._save()
 
-    def add(self, name: str, password: str, ip: str) -> None:
+    def add(self, name: str, password: str, ip: str, role: str) -> None:
         if len(self.people) >= MOST:
             raise UserError(f"เพิ่มเพื่อนได้ไม่เกิน {MOST} คน")
         if self.named(name):
@@ -101,7 +103,11 @@ class Users:
                 raise UserError("IP Radmin ต้องขึ้นต้นด้วย 26. ถ้าเพื่อนอยู่บ้านเดียวกันให้เว้นว่างไว้")
             if any(p["ip"] == ip for p in self.people):
                 raise UserError("มีเพื่อนใช้ IP นี้แล้ว")
-        self.people.append({"id": secrets.token_hex(4), "name": name, "ip": ip} | hashed(password))
+        self.people.append({"id": secrets.token_hex(4), "name": name, "ip": ip, "role": role} | hashed(password))
+        self._save()
+
+    def set_role(self, uid: str, role: str) -> None:
+        self._get(uid)["role"] = role
         self._save()
 
     def set_password(self, uid: str, password: str) -> None:

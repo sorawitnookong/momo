@@ -21,7 +21,7 @@ from .installer import Spec
 from .manager import Manager, disks, host_stats
 from .net import DownloadError
 from .server import ServerError
-from .users import UserError, Users
+from .users import ROLES, UserError, Users
 
 COOKIE = "momo_session"
 ADMIN_ONLY = "อันนี้ทำได้เฉพาะแอดมิน"
@@ -125,6 +125,11 @@ class NewName(BaseModel):
 class NewUser(Password):
     name: Name
     ip: str = Field("", max_length=40)
+    role: Literal[ROLES] = "user"
+
+
+class Role(BaseModel):
+    role: Literal[ROLES]
 
 
 class Switch(BaseModel):
@@ -136,19 +141,25 @@ class Guest:
     """Someone signed in. `name` is None for the admin."""
     m: Manager
     name: str | None
+    role: str
+
+    def tell(self, did: str, sid: str) -> None:
+        """The admin hears about whatever a friend does."""
+        if self.name is not None:
+            self.m.notices.add("friend", f"{self.name} {did}", sid)
 
     def note(self, sid: str, did: str) -> None:
-        if self.name is not None:
-            self.m.notices.add("friend", f"{self.name} กด{did}{self.m.get(sid).record['name']}", sid)
+        self.tell(did + self.m.get(sid).record["name"], sid)
 
 
-def for_friends(message: dict) -> dict | None:
-    """What a friend's page is told: no console, no drives, no bell."""
+def for_friends(message: dict, role: str = "user") -> dict | None:
+    """What a friend's page is told: no drives, no bell, and the console only for helpers."""
     if message["type"] != "state":
-        return None
+        return message if role == "helper" else None
     host = {k: message["host"][k] for k in ("cpu", "ram", "ram_mb")}
-    servers = [{k: s[k] for k in FRIEND_SEES if k in s} for s in message["servers"]]
-    return {"type": "state", "servers": servers, "host": host | {"disks": []}, "bell": {"unread": 0, "latest": 0}}
+    sees = FRIEND_SEES + (("reason",) if role == "helper" else ())
+    servers = [{k: s[k] for k in sees if k in s} for s in message["servers"]]
+    return {"type": "state", "role": role, "servers": servers, "host": host | {"disks": []}, "bell": {"unread": 0, "latest": 0}}
 
 
 class Hub:
@@ -211,17 +222,26 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     app.add_middleware(AccessMiddleware, also=users.may_reach)
 
     def who(token: str | None, ip: str) -> tuple[str, str | None] | None:
-        """("admin", None), ("user", name) or None. Never the admin over Radmin, whatever they know."""
+        """("admin", None), ("user" or "helper", name) or None. Never the admin over Radmin, whatever they know."""
         if auth.valid(token) and not is_radmin(ip):
             return "admin", None
         friend = users.who(token, ip)
-        return ("user", friend["name"]) if friend else None
+        return (friend["role"], friend["name"]) if friend else None
 
     def anyone(request: Request) -> Guest:
         found = who(request.cookies.get(COOKIE), request.client.host)
         if not found:
             raise HTTPException(401, "ต้องเข้าสู่ระบบก่อน")
-        return Guest(request.app.state.manager, found[1])
+        return Guest(request.app.state.manager, found[1], found[0])
+
+    def helper(request: Request) -> Guest:
+        g = anyone(request)
+        if g.role not in ("admin", "helper"):
+            raise HTTPException(403, ADMIN_ONLY)
+        return g
+
+    def helping(request: Request) -> Manager:
+        return helper(request).m
 
     def signed_in(request: Request) -> Manager:
         """The admin. Every route asks for this unless it is meant for friends as well."""
@@ -353,13 +373,18 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         friend_password(body.password)
         if body.name.casefold() == auth.profile()["name"].casefold():
             raise HTTPException(422, "ชื่อนี้เป็นชื่อแอดมิน ใช้ชื่ออื่นนะ")
-        users.add(body.name, body.password, body.ip.strip())
+        users.add(body.name, body.password, body.ip.strip(), body.role)
         return users.view()
 
     @app.put("/api/users/{uid}/password")
     def user_password(uid: str, body: Password, _: Manager = Depends(signed_in)):
         friend_password(body.password)
         users.set_password(uid, body.password)
+        return users.view()
+
+    @app.put("/api/users/{uid}/role")
+    def user_role(uid: str, body: Role, _: Manager = Depends(signed_in)):
+        users.set_role(uid, body.role)
         return users.view()
 
     @app.delete("/api/users/{uid}")
@@ -390,13 +415,13 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/versions")
-    async def versions(kind: Literal[catalog.KINDS], m: Manager = Depends(signed_in)):
+    async def versions(kind: Literal[catalog.KINDS], m: Manager = Depends(helping)):
         if kind not in cache or time.monotonic() - cache[kind][0] > 600:
             cache[kind] = (time.monotonic(), await catalog.versions(m.client, kind))
         return cache[kind][1]
 
     @app.get("/api/builds")
-    async def builds(kind: Literal[catalog.KINDS], version: str, m: Manager = Depends(signed_in)):
+    async def builds(kind: Literal[catalog.KINDS], version: str, m: Manager = Depends(helping)):
         if version not in await versions(kind, m):
             raise HTTPException(422, f"ไม่มีเวอร์ชัน {version} ให้เลือก")
         key = f"{kind} {version}"
@@ -405,7 +430,7 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return cache[key][1]
 
     @app.post("/api/packs")
-    async def add_pack(request: Request, m: Manager = Depends(signed_in)):
+    async def add_pack(request: Request, m: Manager = Depends(helping)):
         length = request.headers.get("content-length", "")
         if not length.isascii() or not length.isdigit():
             raise HTTPException(411, "ไม่รู้ขนาดไฟล์ ลองใหม่อีกครั้ง")
@@ -413,24 +438,27 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"id": pid} | pack.view(found)
 
     @app.delete("/api/packs/{pid}")
-    async def drop_pack(pid: str, m: Manager = Depends(signed_in)):
+    async def drop_pack(pid: str, m: Manager = Depends(helping)):
         m.drop_pack(pid)
         return {"ok": True}
 
     @app.post("/api/servers")
-    async def create(body: NewServer, m: Manager = Depends(signed_in)):
+    async def create(body: NewServer, g: Guest = Depends(helper)):
         if not body.eula:
             raise HTTPException(422, "ต้องยอมรับ Minecraft EULA ก่อน")
         fits(body.ram_mb)
         if body.pack and mods.FOLDERS.get(body.kind) != "mods":
             raise HTTPException(422, "Server Pack ใช้ได้กับ NeoForge, Forge หรือ Fabric")
         spec = Spec(body.name, body.kind, body.version, body.ram_min_mb, body.ram_mb, body.port, body.build)
-        return {"id": m.create(spec, body.pack)}
+        made = g.m.create(spec, body.pack)
+        g.tell(f"สร้าง {body.name}", made)
+        return {"id": made}
 
     @app.put("/api/servers/{sid}/ram")
-    async def set_ram(sid: str, body: Ram, m: Manager = Depends(signed_in)):
+    async def set_ram(sid: str, body: Ram, g: Guest = Depends(helper)):
         fits(body.ram_mb)
-        m.get(sid).set_ram(body.ram_min_mb, body.ram_mb)
+        g.m.get(sid).set_ram(body.ram_min_mb, body.ram_mb)
+        g.note(sid, "เปลี่ยน RAM ของ ")
         return {"ok": True}
 
     @app.put("/api/servers/{sid}/name")
@@ -459,8 +487,9 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/backups/{bid}/restore")
-    async def put_back(sid: str, bid: str, m: Manager = Depends(signed_in)):
-        m.put_back(sid, bid)
+    async def put_back(sid: str, bid: str, g: Guest = Depends(helper)):
+        g.m.put_back(sid, bid)
+        g.note(sid, "กู้คืนแมพ ")
         return {"ok": True}
 
     @app.delete("/api/servers/{sid}/backups/{bid}")
@@ -483,12 +512,12 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.delete("/api/servers/{sid}")
-    async def dismiss(sid: str, m: Manager = Depends(signed_in)):
+    async def dismiss(sid: str, m: Manager = Depends(helping)):
         m.dismiss(sid)
         return {"ok": True}
 
     @app.get("/api/servers/{sid}/log")
-    async def read_log(sid: str, m: Manager = Depends(signed_in)):
+    async def read_log(sid: str, m: Manager = Depends(helping)):
         return m.get(sid).tail()
 
     @app.post("/api/servers/{sid}/start")
@@ -518,50 +547,58 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/command")
-    async def command(sid: str, body: Command, m: Manager = Depends(signed_in)):
+    async def command(sid: str, body: Command, m: Manager = Depends(helping)):
         await m.get(sid).command(body.command)
         return {"ok": True}
 
     @app.get("/api/servers/{sid}/mods")
-    async def list_mods(sid: str, m: Manager = Depends(signed_in)):
+    async def list_mods(sid: str, m: Manager = Depends(helping)):
         return mods.listing(m.get(sid))
 
     @app.put("/api/servers/{sid}/mods/{name}")
-    async def add_mod(sid: str, name: str, request: Request, m: Manager = Depends(signed_in)):
-        await mods.add(m.get(sid), name, request.stream())
-        return mods.listing(m.get(sid))
+    async def add_mod(sid: str, name: str, request: Request, g: Guest = Depends(helper)):
+        await mods.add(g.m.get(sid), name, request.stream())
+        g.note(sid, f"ใส่ {name} ใน ")
+        return mods.listing(g.m.get(sid))
 
     @app.post("/api/servers/{sid}/mods/{name}/toggle")
-    async def toggle_mod(sid: str, name: str, m: Manager = Depends(signed_in)):
-        mods.toggle(m.get(sid), name)
-        return mods.listing(m.get(sid))
+    async def toggle_mod(sid: str, name: str, g: Guest = Depends(helper)):
+        mods.toggle(g.m.get(sid), name)
+        g.note(sid, f"เปิดหรือปิด {name} ใน ")
+        return mods.listing(g.m.get(sid))
 
     @app.delete("/api/servers/{sid}/mods/{name}")
-    async def remove_mod(sid: str, name: str, m: Manager = Depends(signed_in)):
-        mods.remove(m.get(sid), name)
-        return mods.listing(m.get(sid))
+    async def remove_mod(sid: str, name: str, g: Guest = Depends(helper)):
+        mods.remove(g.m.get(sid), name)
+        g.note(sid, f"ลบ {name} จาก ")
+        return mods.listing(g.m.get(sid))
 
     @app.get("/api/servers/{sid}/files")
-    def browse_files(sid: str, folder: str = "", m: Manager = Depends(signed_in)):
+    def browse_files(sid: str, folder: str = "", m: Manager = Depends(helping)):
         return files.browse(m.get(sid), folder)
 
     @app.get("/api/servers/{sid}/files/search")
-    def search_files(sid: str, words: str, m: Manager = Depends(signed_in)):
+    def search_files(sid: str, words: str, m: Manager = Depends(helping)):
         return files.search(m.get(sid), words)
 
     @app.get("/api/servers/{sid}/file")
-    async def read_file(sid: str, path: str, m: Manager = Depends(signed_in)):
+    async def read_file(sid: str, path: str, m: Manager = Depends(helping)):
         return files.read(m.get(sid), path)
 
     @app.put("/api/servers/{sid}/file")
-    async def save_file(sid: str, body: FileText, m: Manager = Depends(signed_in)):
-        m.get(sid).not_busy()
-        return files.save(m.get(sid), body.path, body.text, body.stamp, body.force)
+    async def save_file(sid: str, body: FileText, g: Guest = Depends(helper)):
+        g.m.get(sid).not_busy()
+        saved = files.save(g.m.get(sid), body.path, body.text, body.stamp, body.force)
+        if "warning" not in saved:
+            g.note(sid, f"แก้ {body.path} ใน ")
+        return saved
 
     @app.post("/api/servers/{sid}/file/undo")
-    async def undo_file(sid: str, body: FileAt, m: Manager = Depends(signed_in)):
-        m.get(sid).not_busy()
-        return files.undo(m.get(sid), body.path, body.stamp)
+    async def undo_file(sid: str, body: FileAt, g: Guest = Depends(helper)):
+        g.m.get(sid).not_busy()
+        undone = files.undo(g.m.get(sid), body.path, body.stamp)
+        g.note(sid, f"ย้อน {body.path} ใน ")
+        return undone
 
     @app.post("/api/servers/{sid}/folder")
     async def open_folder(sid: str, request: Request, m: Manager = Depends(signed_in)):
@@ -584,7 +621,7 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         async def push():
             while (message := await q.get()) is not None and (now := who(token, ip)):
                 if now[0] != "admin":
-                    message = for_friends(message)
+                    message = for_friends(message, now[0])
                 if message:
                     await ws.send_json(message)
             await ws.close(4000 if message is None else 4401)

@@ -13,7 +13,7 @@ const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้
 const POKES = ['ฮึบ!', 'จั๊กจี้นะ', 'วันนี้ขุดเพชรกันไหม'];
 let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell: { unread: 0, latest: 0 } }, selected = null, view = 'home', before = {};
 let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
-let guest = false;  // a friend: sees one room and the everyday buttons
+let role = 'admin', guest = false;  // guest: a friend with the everyday buttons only
 const draft = { kind: 'neoforge', version: null, build: null, want: null };  // want: what a dropped pack asks for
 let newRam = null, editRam = null;
 const guesses = new Map();  // what a press should lead to, shown until the server says so itself
@@ -33,8 +33,8 @@ async function call(method, path, body) {
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
 const openFiles = fileRoom.setup(call, notice);
-const drawBackups = backupRoom.setup(call, notice, ask, () => guest);
-const { load: loadMe, guest: showGuest } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
+const drawBackups = backupRoom.setup(call, notice, ask, () => role);
+const { load: loadMe, guest: showGuest, open: openAccount } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close(), ask });
 const current = () => state.servers.find(s => s.id === selected);
 
 function guess(id, next) {
@@ -75,10 +75,12 @@ async function enter() {
   guard();
   $('world').hidden = !s.signed_in;
   $('quit').hidden = $('open-folder').hidden = !s.can_setup;  // only on the PC that runs Momo
-  guest = s.role === 'user';
-  document.documentElement.classList.toggle('guest', guest);
+  role = s.role ?? 'admin';
+  guest = role === 'user';
+  document.documentElement.classList.toggle('friend', role !== 'admin');
+  document.documentElement.classList.toggle('helper', role === 'helper');
   if (guest) { room = 'backup'; view = 'home'; }
-  if (s.signed_in) { guest ? showGuest(s.name) : loadMe(); return connect(); }
+  if (s.signed_in) { role === 'admin' ? loadMe() : showGuest(s.name, role); return connect(); }
   const setup = s.needs_setup;
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
   $('gate-name').hidden = setup ? !s.can_setup : !s.named;
@@ -114,7 +116,8 @@ function connect() {
   ws.onopen = () => { notice(''); shownLog = null; };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.type === 'state') { state = m; applyGuesses(); draw(); }
+    if (m.type === 'state') { if (m.role && m.role !== role) return location.reload();  // the admin just changed what we may do
+      state = m; applyGuesses(); draw(); }
     else if (m.id === selected) addLines(m.lines);
   };
   ws.onclose = () => { if (!closed && ws === socket && !$('world').hidden) { notice('การเชื่อมต่อหลุด กำลังต่อใหม่...'); retry = setTimeout(enter, 2000); } };
@@ -155,7 +158,7 @@ function mood(s, host) {
   return {
     installing: ['happy', 'กำลังก่อบ้านอยู่นะ'], failed: ['scared', 'สร้างไม่สำเร็จ ลองใหม่กันนะ'],
     offline: ['sleep', 'ง่วง... กดเปิดเซิร์ฟปลุกเราหน่อย'], starting: ['happy', 'กำลังเปิดไฟ รอแป๊บนะ'],
-    stopping: ['sleep', s.overdue ? (guest ? 'ปิดนานผิดปกติ บอกแอดมินหน่อยนะ' : 'ปิดนานผิดปกติ ลองดู console นะ') : 'เซฟแมพก่อนนอนนะ'], crashed: ['scared', guest ? 'แย่แล้ว เซิร์ฟล่ม ลองเปิดใหม่หรือบอกแอดมินนะ' : 'แย่แล้ว เซิร์ฟล่ม ดู console ข้างล่างนะ'],
+    stopping: ['sleep', s.overdue ? (role !== 'admin' ? 'ปิดนานผิดปกติ บอกแอดมินหน่อยนะ' : 'ปิดนานผิดปกติ ลองดู console นะ') : 'เซฟแมพก่อนนอนนะ'], crashed: ['scared', guest ? 'แย่แล้ว เซิร์ฟล่ม ลองเปิดใหม่หรือบอกแอดมินนะ' : 'แย่แล้ว เซิร์ฟล่ม ดู console ข้างล่างนะ'],
     online: [busy ? 'hot' : 'happy', busy ? 'ร้อนจัง เครื่องทำงานหนักอยู่' : s.players.online ? `มีเพื่อนอยู่ในบ้าน ${s.players.online} คน` : 'บ้านเปิดแล้ว ชวนเพื่อนมาสิ'],
   }[s.state];
 }
@@ -166,7 +169,7 @@ function actions(s) {
   if (s.state === 'offline' || s.state === 'crashed') return [['start', 'เปิดเซิร์ฟ', 'go']];
   if (s.state === 'online') return [['restart', 'รีสตาร์ต', ''], ['stop', 'ปิดเซิร์ฟ', 'halt']];
   if (s.state === 'starting') return [['stop', 'ยกเลิก', ''], ['wait', 'กำลังเปิด', 'go']];
-  if (s.state === 'stopping' && s.overdue && !guest) return [['kill', 'บังคับปิด', 'halt']];
+  if (s.state === 'stopping' && s.overdue && role === 'admin') return [['kill', 'บังคับปิด', 'halt']];
   return s.state === 'stopping' ? [['wait', 'กำลังเซฟ', 'halt']] : [];
 }
 
@@ -182,7 +185,7 @@ function draw() {
   drawList(servers, making ? null : selected, name, pick);
   drawChest(host.disks ?? []);
   corner.drawBell(state.bell);
-  $('title').textContent = making ? 'สร้างบ้านใหม่' : 'บ้านของพวกเรา';
+  $('title').textContent = making ? 'สร้างบ้านใหม่' : view === 'account' ? 'จัดการบัญชี' : 'บ้านของพวกเรา';
   drawStack('cpu', 'CPU', host.cpu);
   drawStack('ram', 'RAM', host.ram);
   if (!chatter) drawMomo(...(making ? ['happy', `${KINDS[draft.kind].name}${draft.version ? ' ' + draft.version : ''} ดีไหม`] : mood(s, host)));
@@ -192,6 +195,7 @@ function draw() {
 
   $('home').hidden = view !== 'home';
   $('create').hidden = view !== 'create';
+  $('account').hidden = view !== 'account';
   document.querySelectorAll('nav [data-view]').forEach(b => b.toggleAttribute('aria-current', b.dataset.view === view));
   $('empty').hidden = !!s;
   $('detail').hidden = !s;
@@ -248,7 +252,7 @@ function drawRoom(s) {
 const tabs = [...document.querySelectorAll('[role=tab]')];
 tabs.forEach((t, i) => {
   t.onclick = () => { room = t.id.slice(4); draw(); };
-  t.onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step && !guest) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.click(); next.focus(); } };
+  t.onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step) { const mine = tabs.filter(x => x.offsetParent), next = mine[(mine.indexOf(t) + step + mine.length) % mine.length]; next.click(); next.focus(); } };
 });
 $('ram-room').onsubmit = async e => {
   e.preventDefault();
@@ -342,7 +346,6 @@ $('disk-panel').addEventListener('toggle', e => { if (e.newState === 'open') loa
 
 let closed = false;
 $('quit').onclick = () => {
-  $('me-panel').hidePopover();
   ask({ title: 'ปิด Momo?', text: 'ทุกเซิร์ฟจะเซฟและปิดก่อน แล้ว Momo ค่อยปิด อยากใช้อีกให้เปิด Momo.exe', yes: 'เซฟแล้วปิด' },
     async () => { await call('POST', '/quit'); closed = true; notice('กำลังเซฟและปิด Momo ปิดแท็บนี้ได้เลย'); });
 };
@@ -412,6 +415,7 @@ function show(next) {
   view = next;
   notice('');
   draw();
+  if (view === 'account' && fresh) openAccount();
   if (view !== 'create' || !fresh) return;
   $('create-error').textContent = '';
   if (!newRam) { newRam = ramPicker($('ram-new'), state.host.ram_mb); newRam.set(2048, Math.min(4096, state.host.ram_mb - 1024)); }
