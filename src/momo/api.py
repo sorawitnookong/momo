@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,19 +15,28 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from . import __version__, catalog, files, mods, pack
-from .access import AccessMiddleware, is_loopback
-from .auth import AVATARS, Auth, TooManyTries
+from .access import AccessMiddleware, is_loopback, is_radmin
+from .auth import AVATARS, Auth, TooManyTries, matches
 from .installer import Spec
 from .manager import Manager, disks, host_stats
 from .net import DownloadError
 from .server import ServerError
+from .users import UserError, Users
 
 COOKIE = "momo_session"
+ADMIN_ONLY = "อันนี้ทำได้เฉพาะแอดมิน"
+FRIEND_BACKUPS = 5
+FRIEND_SEES = ("id", "name", "kind", "version", "build", "java", "ram_mb", "ram_min_mb", "port", "state",
+               "players", "mem_mb", "overdue", "job", "trouble", "step", "progress")
 WEB = Path(__file__).parent / "web"
 
 
 class Password(BaseModel):
     password: str = Field(max_length=200)
+
+
+class Login(Password):
+    name: str = Field("", max_length=40)
 
 
 def tidy_name(v: str) -> str:
@@ -112,6 +122,35 @@ class NewName(BaseModel):
     name: Name
 
 
+class NewUser(Password):
+    name: Name
+    ip: str = Field("", max_length=40)
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+@dataclass
+class Guest:
+    """Someone signed in. `name` is None for the admin."""
+    m: Manager
+    name: str | None
+
+    def note(self, sid: str, did: str) -> None:
+        if self.name is not None:
+            self.m.notices.add("friend", f"{self.name} กด{did}{self.m.get(sid).record['name']}", sid)
+
+
+def for_friends(message: dict) -> dict | None:
+    """What a friend's page is told: no console, no drives, no bell."""
+    if message["type"] != "state":
+        return None
+    host = {k: message["host"][k] for k in ("cpu", "ram", "ram_mb")}
+    servers = [{k: s[k] for k in FRIEND_SEES if k in s} for s in message["servers"]]
+    return {"type": "state", "servers": servers, "host": host | {"disks": []}, "bell": {"unread": 0, "latest": 0}}
+
+
 class Hub:
     """Fans live messages out to open pages. A page that can't keep up is dropped and reconnects."""
 
@@ -131,6 +170,7 @@ class Hub:
 
 def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     auth, hub = Auth(home / "auth.json"), Hub()
+    users = Users(home / "users.json", auth.tries)
     cache: dict[str, tuple[float, list | dict]] = {}
     drives: dict = {"at": -1e9, "list": []}
 
@@ -168,12 +208,27 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
             await http.aclose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(AccessMiddleware)
+    app.add_middleware(AccessMiddleware, also=users.may_reach)
+
+    def who(token: str | None, ip: str) -> tuple[str, str | None] | None:
+        """("admin", None), ("user", name) or None. Never the admin over Radmin, whatever they know."""
+        if auth.valid(token) and not is_radmin(ip):
+            return "admin", None
+        friend = users.who(token, ip)
+        return ("user", friend["name"]) if friend else None
+
+    def anyone(request: Request) -> Guest:
+        found = who(request.cookies.get(COOKIE), request.client.host)
+        if not found:
+            raise HTTPException(401, "ต้องเข้าสู่ระบบก่อน")
+        return Guest(request.app.state.manager, found[1])
 
     def signed_in(request: Request) -> Manager:
-        if not auth.valid(request.cookies.get(COOKIE)):
-            raise HTTPException(401, "ต้องเข้าสู่ระบบก่อน")
-        return request.app.state.manager
+        """The admin. Every route asks for this unless it is meant for friends as well."""
+        g = anyone(request)
+        if g.name is not None:
+            raise HTTPException(403, ADMIN_ONLY)
+        return g.m
 
     def long_enough(password: str) -> None:
         if len(password) < 8:
@@ -190,6 +245,10 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     @app.exception_handler(ServerError)
     async def _server_error(_, e):
         return JSONResponse({"detail": str(e)}, 409)
+
+    @app.exception_handler(UserError)
+    async def _user_error(_, e):
+        return JSONResponse({"detail": str(e)}, 422)
 
     @app.exception_handler(pack.PackError)
     async def _pack_error(_, e):
@@ -211,7 +270,10 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
 
     @app.get("/api/session")
     def session(request: Request):
-        return {"signed_in": auth.valid(request.cookies.get(COOKIE)), "needs_setup": not auth.is_set,
+        found = who(request.cookies.get(COOKIE), request.client.host)
+        role, name = found or (None, None)
+        return {"signed_in": bool(found), "role": role, "name": name, "named": bool(users.people),
+                "away": is_radmin(request.client.host), "needs_setup": not auth.is_set,
                 "can_setup": is_loopback(request.client.host)}
 
     @app.post("/api/setup")
@@ -226,18 +288,21 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return remember(response, auth.open_session(request.client.host))
 
     @app.post("/api/login")
-    def login(body: Password, request: Request, response: Response):
+    def login(body: Login, request: Request, response: Response):
         try:
-            token = auth.login(body.password, request.client.host)
+            ip, name = request.client.host, " ".join(body.name.split())
+            admin = not is_radmin(ip) and (not name or name.casefold() == auth.profile()["name"].casefold())
+            token = auth.login(body.password, ip) if admin else users.login(name, body.password, ip)
         except TooManyTries:
             raise HTTPException(429, "ลองผิดหลายครั้งเกินไป รอ 1 นาทีแล้วลองใหม่") from None
         if not token:
-            raise HTTPException(401, "รหัสไม่ถูก ลองอีกทีนะ")
+            raise HTTPException(401, "ชื่อหรือรหัสไม่ถูก ลองอีกทีนะ" if users.people else "รหัสไม่ถูก ลองอีกทีนะ")
         return remember(response, token)
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response):
         auth.logout(request.cookies.get(COOKIE))
+        users.logout(request.cookies.get(COOKIE))
         response.delete_cookie(COOKIE)
         return {"ok": True}
 
@@ -247,6 +312,8 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
 
     @app.put("/api/account")
     def edit_account(body: Profile, _: Manager = Depends(signed_in)):
+        if users.named(body.name):
+            raise HTTPException(422, "มีเพื่อนใช้ชื่อนี้อยู่ ใช้ชื่ออื่นนะ")
         auth.set_profile(body.name, body.avatar)
         return auth.profile()
 
@@ -266,6 +333,39 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     def logout_others(request: Request, _: Manager = Depends(signed_in)):
         auth.logout_others(request.cookies[COOKIE])
         return auth.profile()
+
+    def friend_password(password: str) -> None:
+        long_enough(password)
+        if matches(password, auth.saved):
+            raise HTTPException(422, "อย่าใช้รหัสเดียวกับแอดมิน ตั้งรหัสใหม่ให้เพื่อนนะ")
+
+    @app.get("/api/users")
+    def list_users(_: Manager = Depends(signed_in)):
+        return users.view()
+
+    @app.put("/api/users/radmin")
+    def switch_radmin(body: Switch, _: Manager = Depends(signed_in)):
+        users.set_radmin(body.on)
+        return users.view()
+
+    @app.post("/api/users")
+    def add_user(body: NewUser, _: Manager = Depends(signed_in)):
+        friend_password(body.password)
+        if body.name.casefold() == auth.profile()["name"].casefold():
+            raise HTTPException(422, "ชื่อนี้เป็นชื่อแอดมิน ใช้ชื่ออื่นนะ")
+        users.add(body.name, body.password, body.ip.strip())
+        return users.view()
+
+    @app.put("/api/users/{uid}/password")
+    def user_password(uid: str, body: Password, _: Manager = Depends(signed_in)):
+        friend_password(body.password)
+        users.set_password(uid, body.password)
+        return users.view()
+
+    @app.delete("/api/users/{uid}")
+    def remove_user(uid: str, _: Manager = Depends(signed_in)):
+        users.remove(uid)
+        return users.view()
 
     @app.post("/api/quit")
     async def quit_momo(request: Request, _: Manager = Depends(signed_in)):
@@ -344,12 +444,18 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/servers/{sid}/backups")
-    def backups(sid: str, m: Manager = Depends(signed_in)):
-        return m.backups(sid)
+    def backups(sid: str, g: Guest = Depends(anyone)):
+        return g.m.backups(sid)
 
     @app.post("/api/servers/{sid}/backups")
-    async def back_up(sid: str, body: NewBackup, m: Manager = Depends(signed_in)):
-        m.back_up(sid, body.drop)
+    async def back_up(sid: str, body: NewBackup, g: Guest = Depends(anyone)):
+        if g.name is not None:
+            if body.drop:
+                raise HTTPException(403, ADMIN_ONLY)
+            if len(g.m.backups(sid)) >= FRIEND_BACKUPS:
+                raise HTTPException(409, "backup เต็มแล้ว บอกแอดมินให้ลบอันเก่าก่อนนะ")
+        g.m.back_up(sid, body.drop)
+        g.note(sid, "backup ")
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/backups/{bid}/restore")
@@ -386,18 +492,21 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         return m.get(sid).tail()
 
     @app.post("/api/servers/{sid}/start")
-    async def start(sid: str, m: Manager = Depends(signed_in)):
-        m.start(sid)
+    async def start(sid: str, g: Guest = Depends(anyone)):
+        g.m.start(sid)
+        g.note(sid, "เปิด")
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/stop")
-    async def stop(sid: str, m: Manager = Depends(signed_in)):
-        await m.get(sid).stop()
+    async def stop(sid: str, g: Guest = Depends(anyone)):
+        await g.m.get(sid).stop()
+        g.note(sid, "ปิด")
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/restart")
-    async def restart(sid: str, m: Manager = Depends(signed_in)):
-        await m.get(sid).restart()
+    async def restart(sid: str, g: Guest = Depends(anyone)):
+        await g.m.get(sid).restart()
+        g.note(sid, "รีสตาร์ต")
         return {"ok": True}
 
     @app.post("/api/servers/{sid}/kill")
@@ -464,7 +573,8 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
     @app.websocket("/api/ws")
     async def live(ws: WebSocket):
         token = ws.cookies.get(COOKIE)
-        if not auth.valid(token):
+        ip = ws.client.host
+        if not who(token, ip):
             return await ws.close(4401)
         await ws.accept()
         q: asyncio.Queue = asyncio.Queue(500)
@@ -472,8 +582,11 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         hub.pages.add(q)
 
         async def push():
-            while (message := await q.get()) is not None and auth.valid(token):
-                await ws.send_json(message)
+            while (message := await q.get()) is not None and (now := who(token, ip)):
+                if now[0] != "admin":
+                    message = for_friends(message)
+                if message:
+                    await ws.send_json(message)
             await ws.close(4000 if message is None else 4401)
 
         async def listen():  # pages never talk here; this only notices them leaving

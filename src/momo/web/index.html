@@ -25,7 +25,7 @@
     <div class="roof"><svg viewBox="0 -8 200 110" aria-hidden="true"><path d="M34 28h22v62H34z" fill="#e7a8ba"/><path d="M70 32V14L90 32H110L130 14V50H156V68H180V86H200V102H0V86H20V68H44V50H70Z" fill="#ff9dbd"/><path d="M4 95H196V102H4Z" fill="#ec7fa4"/><g id="gate-cat" transform="translate(79 -8) scale(.42)"></g></svg><h1>Momo</h1></div>
     <div class="front">
       <div class="panes" aria-hidden="true"><i></i><i></i></div>
-      <label id="gate-name">ชื่อของคุณ<input id="owner" maxlength="40" autocomplete="nickname"></label>
+      <label id="gate-name"><span id="gate-who">ชื่อของคุณ</span><input id="owner" maxlength="40" autocomplete="username"></label>
       <div class="secret"><label for="password">รหัสผ่าน</label><input id="password" type="password" required maxlength="200" aria-describedby="gate-error"><button type="button" id="peek" aria-pressed="false">ดูรหัส</button></div>
       <p class="error" id="gate-error" role="alert"></p>
       <button class="way-in" id="gate-go"></button>
@@ -44,7 +44,7 @@
     <nav aria-label="เมนูหลัก">
       <div class="home-row"><button data-view="home">บ้าน</button><button type="button" id="fold" aria-controls="list" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3v3h3v3H5V8H2zM14 5h-3v3H8v3h3V8h3z" fill="currentColor"/></svg></button></div>
       <div class="list" id="list" role="group" aria-label="เซิร์ฟทั้งหมด"></div>
-      <button data-view="create">สร้างเซิร์ฟใหม่</button>
+      <button class="boss" data-view="create">สร้างเซิร์ฟใหม่</button>
     </nav>
   </aside>
 
@@ -53,7 +53,7 @@
       <svg class="hill" viewBox="0 0 800 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 120V70H90V46H210V28H330V58H450V80H560V52H680V34H800V120Z" fill="#ffc3d6"/></svg>
       <div class="top"><h1 id="title">บ้านของพวกเรา</h1></div>
       <div class="signs">
-        <button class="hang" id="bell" popovertarget="bell-panel"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 6h8v4h6v6h4v16h4v6H6v-6h4V16h4v-6h6z" fill="#ffd76e"/><path d="M6 34h36v4H6z" fill="#e0a83c"/><path d="M19 40h10v5H19z" fill="#45206f"/><path d="M16 16h4v12h-4z" fill="#fff3c4"/></svg><span class="count" id="count" hidden></span></button>
+        <button class="hang boss" id="bell" popovertarget="bell-panel"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 6h8v4h6v6h4v16h4v6H6v-6h4V16h4v-6h6z" fill="#ffd76e"/><path d="M6 34h36v4H6z" fill="#e0a83c"/><path d="M19 40h10v5H19z" fill="#45206f"/><path d="M16 16h4v12h-4z" fill="#fff3c4"/></svg><span class="count" id="count" hidden></span></button>
         <button class="hang plate" id="me" popovertarget="me-panel"><span class="avatar" id="me-pic"></span><span id="me-name"></span></button>
       </div>
       <svg class="melly" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" fill="#fff" fill-opacity=".5" stroke="#b58cf5" stroke-width="4"/><path d="M22 38q5-14 18-19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/><circle cx="36" cy="54" r="5" fill="#45206f"/><circle cx="64" cy="54" r="5" fill="#45206f"/><path d="M43 65q7 7 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/></svg>
@@ -68,18 +68,18 @@
           </g></g></svg></button>
       </div>
       <div class="stacks"><div class="stack" id="cpu"></div><div class="stack" id="ram"></div>
-        <button class="chest" id="chest" popovertarget="disk-panel"><b id="disk-free"></b><svg viewBox="0 0 72 60" aria-hidden="true"><path d="M4 26h64v32H4z" fill="#fff1f5"/><rect id="disk-fill" x="8" width="56" fill="#ff9dbd"/><path d="M4 26h64v32H4z" fill="none" stroke="#a8567a" stroke-width="4"/><g class="lid"><path d="M4 8h64v18H4z" fill="#d98aa6" stroke="#a8567a" stroke-width="4"/><path d="M31 20h10v14H31z" fill="#ffd76e" stroke="#a8567a" stroke-width="2"/></g></svg><span id="disk-name"></span></button></div>
+        <button class="chest boss" id="chest" popovertarget="disk-panel"><b id="disk-free"></b><svg viewBox="0 0 72 60" aria-hidden="true"><path d="M4 26h64v32H4z" fill="#fff1f5"/><rect id="disk-fill" x="8" width="56" fill="#ff9dbd"/><path d="M4 26h64v32H4z" fill="none" stroke="#a8567a" stroke-width="4"/><g class="lid"><path d="M4 8h64v18H4z" fill="#d98aa6" stroke="#a8567a" stroke-width="4"/><path d="M31 20h10v14H31z" fill="#ffd76e" stroke="#a8567a" stroke-width="2"/></g></svg><span id="disk-name"></span></button></div>
     </section>
 
     <section class="under">
       <p class="notice" id="notice" role="alert" hidden></p>
       <div id="home">
-        <div id="empty" hidden><h2>ยังไม่มีบ้านเลย</h2><p>สร้างเซิร์ฟแรกกัน เดี๋ยว Momo โหลด Java กับตัวเซิร์ฟให้เอง</p><button class="btn go" data-view="create">สร้างเซิร์ฟใหม่</button></div>
+        <div id="empty" hidden><h2>ยังไม่มีบ้านเลย</h2><p class="boss">สร้างเซิร์ฟแรกกัน เดี๋ยว Momo โหลด Java กับตัวเซิร์ฟให้เอง</p><button class="btn go boss" data-view="create">สร้างเซิร์ฟใหม่</button></div>
         <div id="detail" hidden>
           <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
           <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
           <div id="rooms">
-            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button><button role="tab" id="tab-backup" aria-controls="backup-room">Backup</button><button role="tab" id="tab-care" aria-controls="care-room">จัดการ</button></div>
+            <div class="tabs" role="tablist"><button role="tab" class="boss" id="tab-console" aria-controls="console">Console</button><button role="tab" class="boss" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" class="boss" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" class="boss" id="tab-ram" aria-controls="ram-room">RAM</button><button role="tab" id="tab-backup" aria-controls="backup-room">Backup</button><button role="tab" class="boss" id="tab-care" aria-controls="care-room">จัดการ</button></div>
             <div id="console" role="tabpanel" aria-labelledby="tab-console">
               <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
               <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
@@ -147,11 +147,19 @@
 <div popover id="bell-panel" class="panel" aria-label="การแจ้งเตือน"><div class="panel-head"><h2>แจ้งเตือน</h2><button class="btn small" id="bell-clear">ล้างทั้งหมด</button></div><ul class="news" id="news"></ul></div>
 <div popover id="disk-panel" class="panel" aria-label="พื้นที่เก็บข้อมูล"><h2>พื้นที่เก็บข้อมูล</h2><ul class="drives" id="drives"></ul><section id="kept" hidden><h2>เซิร์ฟที่ลบไว้</h2><ul class="shelf" id="kept-list"></ul></section></div>
 <div popover id="me-panel" class="panel" aria-label="บัญชี Momo"><h2>บัญชี Momo</h2>
-  <form id="me-form"><fieldset class="faces"><legend>รูป</legend><div id="faces"></div></fieldset><label>ชื่อ<input name="name" required maxlength="40"></label><button class="btn go">บันทึก</button></form>
-  <p class="facts" id="me-facts"></p>
-  <details><summary>เปลี่ยนรหัสผ่าน</summary><form id="pw-form"><label>รหัสเดิม<input name="old" type="password" required autocomplete="current-password"></label><label>รหัสใหม่ อย่างน้อย 8 ตัว<input name="new" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn">เปลี่ยนรหัส</button></form></details>
+  <form id="me-form" class="boss"><fieldset class="faces"><legend>รูป</legend><div id="faces"></div></fieldset><label>ชื่อ<input name="name" required maxlength="40"></label><button class="btn go">บันทึก</button></form>
+  <p class="facts boss" id="me-facts"></p>
+  <details class="boss"><summary>เปลี่ยนรหัสผ่าน</summary><form id="pw-form"><label>รหัสเดิม<input name="old" type="password" required autocomplete="current-password"></label><label>รหัสใหม่ อย่างน้อย 8 ตัว<input name="new" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn">เปลี่ยนรหัส</button></form></details>
+  <details class="boss" id="people"><summary>เพื่อนที่เข้า Momo ได้</summary>
+    <p>เพื่อนดูสถานะ เปิด ปิด รีสตาร์ต และกด backup ได้ อย่างอื่นทำได้แค่แอดมิน</p>
+    <ul class="shelf" id="people-list"></ul>
+    <label class="check"><input type="checkbox" role="switch" class="flip" id="radmin-on"><span>ให้เพื่อนเข้าผ่าน Radmin</span></label>
+    <p class="hint" id="people-link"></p>
+    <form id="people-form" autocomplete="off"><h3>เพิ่มเพื่อน</h3><label>ชื่อ<input name="name" required maxlength="40" autocomplete="off"></label><label>รหัส อย่างน้อย 8 ตัว<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label><label>IP Radmin ของเพื่อน<input name="ip" placeholder="26.x.x.x" maxlength="40" inputmode="decimal" autocomplete="off"></label><small>อยู่บ้านเดียวกันเว้นว่างได้</small><button class="btn go">เพิ่มเพื่อน</button></form>
+    <p class="error" id="people-note" role="status"></p>
+  </details>
   <p class="error" id="me-note" role="status"></p>
-  <div class="row"><button class="btn small" id="motion"></button><button class="btn small" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button><button class="btn small halt" id="quit" hidden>ปิด Momo</button></div>
+  <div class="row"><button class="btn small" id="motion"></button><button class="btn small boss" id="others">ออกจากเครื่องอื่น</button><button class="btn small halt" id="logout">ออกจากระบบ</button><button class="btn small halt boss" id="quit" hidden>ปิด Momo</button></div>
 </div>
 <dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ยกเลิก</button><button class="btn halt" value="yes" id="ask-yes"></button></div></form></dialog>
 <dialog id="kill"><form method="dialog"><h2 id="kill-title"></h2><p id="kill-text"></p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no" id="kill-no"></button><button class="btn halt" value="yes" id="kill-yes" disabled></button></div></form></dialog>

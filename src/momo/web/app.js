@@ -13,6 +13,7 @@ const LABEL = { installing: 'กำลังสร้าง', failed: 'สร้
 const POKES = ['ฮึบ!', 'จั๊กจี้นะ', 'วันนี้ขุดเพชรกันไหม'];
 let state = { servers: [], host: { cpu: 0, ram: 0, ram_mb: 0, disks: [] }, bell: { unread: 0, latest: 0 } }, selected = null, view = 'home', before = {};
 let chatter = null, retry = null, shownLog = null, lastActs = '', socket = null, room = 'console', shownRoom = '';
+let guest = false;  // a friend: sees one room and the everyday buttons
 const draft = { kind: 'neoforge', version: null, build: null, want: null };  // want: what a dropped pack asks for
 let newRam = null, editRam = null;
 const guesses = new Map();  // what a press should lead to, shown until the server says so itself
@@ -32,8 +33,8 @@ async function call(method, path, body) {
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
 const openFiles = fileRoom.setup(call, notice);
-const drawBackups = backupRoom.setup(call, notice, ask);
-const { load: loadMe } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
+const drawBackups = backupRoom.setup(call, notice, ask, () => guest);
+const { load: loadMe, guest: showGuest } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
 const current = () => state.servers.find(s => s.id === selected);
 
 function guess(id, next) {
@@ -74,10 +75,15 @@ async function enter() {
   guard();
   $('world').hidden = !s.signed_in;
   $('quit').hidden = $('open-folder').hidden = !s.can_setup;  // only on the PC that runs Momo
-  if (s.signed_in) { loadMe(); return connect(); }
+  guest = s.role === 'user';
+  document.documentElement.classList.toggle('guest', guest);
+  if (guest) { room = 'backup'; view = 'home'; }
+  if (s.signed_in) { guest ? showGuest(s.name) : loadMe(); return connect(); }
   const setup = s.needs_setup;
   $('gate-text').textContent = !setup ? 'ใส่รหัสเพื่อเข้าบ้าน' : s.can_setup ? 'ตั้งรหัสสำหรับเข้า Momo อย่างน้อย 8\u00a0ตัว' : 'ยังไม่ได้ตั้งรหัส เปิด Momo ที่เครื่องที่รันเซิร์ฟแล้วตั้งรหัสที่นั่นก่อน';
-  $('gate-name').hidden = !setup || !s.can_setup;
+  $('gate-name').hidden = setup ? !s.can_setup : !s.named;
+  $('gate-who').textContent = setup ? 'ชื่อของคุณ' : s.away ? 'ชื่อ' : 'ชื่อ (แอดมินเว้นว่างได้)';
+  $('owner').required = !setup && s.away;
   $('gate-go').textContent = setup ? 'ตั้งรหัส' : 'เข้าบ้าน';
   $('gate-go').disabled = $('peek').disabled = $('password').disabled = setup && !s.can_setup;
   $('password').autocomplete = setup ? 'new-password' : 'current-password';
@@ -85,7 +91,7 @@ async function enter() {
     e.preventDefault();
     $('gate-error').textContent = '';
     try {
-      await working($('gate-go'), () => call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(setup && $('owner').value.trim() && { name: $('owner').value }) }));
+      await working($('gate-go'), () => call('POST', setup ? '/setup' : '/login', { password: $('password').value, ...(!$('gate-name').hidden && $('owner').value.trim() && { name: $('owner').value }) }));
       $('password').value = '';
       peek(false);
       $('gate').classList.add('welcome');  // the lights come on and the door opens
@@ -99,7 +105,7 @@ async function enter() {
       $('password').select();
     }
   };
-  (setup ? $('owner') : $('password')).focus();
+  ($('gate-name').hidden ? $('password') : $('owner')).focus();
 }
 
 function connect() {
@@ -131,6 +137,7 @@ function addLines(lines) {
 
 async function loadLog(id) {
   shownLog = id;
+  if (guest) return;
   try {
     const lines = await call('GET', `/servers/${id}/log`);
     if (shownLog !== id) return;
@@ -148,18 +155,18 @@ function mood(s, host) {
   return {
     installing: ['happy', 'กำลังก่อบ้านอยู่นะ'], failed: ['scared', 'สร้างไม่สำเร็จ ลองใหม่กันนะ'],
     offline: ['sleep', 'ง่วง... กดเปิดเซิร์ฟปลุกเราหน่อย'], starting: ['happy', 'กำลังเปิดไฟ รอแป๊บนะ'],
-    stopping: ['sleep', s.overdue ? 'ปิดนานผิดปกติ ลองดู console นะ' : 'เซฟแมพก่อนนอนนะ'], crashed: ['scared', 'แย่แล้ว เซิร์ฟล่ม ดู console ข้างล่างนะ'],
+    stopping: ['sleep', s.overdue ? (guest ? 'ปิดนานผิดปกติ บอกแอดมินหน่อยนะ' : 'ปิดนานผิดปกติ ลองดู console นะ') : 'เซฟแมพก่อนนอนนะ'], crashed: ['scared', guest ? 'แย่แล้ว เซิร์ฟล่ม ลองเปิดใหม่หรือบอกแอดมินนะ' : 'แย่แล้ว เซิร์ฟล่ม ดู console ข้างล่างนะ'],
     online: [busy ? 'hot' : 'happy', busy ? 'ร้อนจัง เครื่องทำงานหนักอยู่' : s.players.online ? `มีเพื่อนอยู่ในบ้าน ${s.players.online} คน` : 'บ้านเปิดแล้ว ชวนเพื่อนมาสิ'],
   }[s.state];
 }
 
 function actions(s) {
-  if (s.state === 'failed') return [['dismiss', 'เอาออก', '']];
+  if (s.state === 'failed') return guest ? [] : [['dismiss', 'เอาออก', '']];
   if (s.job && !['online', 'starting', 'stopping'].includes(s.state)) return [['wait', s.job.what === 'backup' ? 'กำลัง backup' : 'กำลังกู้คืน', '']];
   if (s.state === 'offline' || s.state === 'crashed') return [['start', 'เปิดเซิร์ฟ', 'go']];
   if (s.state === 'online') return [['restart', 'รีสตาร์ต', ''], ['stop', 'ปิดเซิร์ฟ', 'halt']];
   if (s.state === 'starting') return [['stop', 'ยกเลิก', ''], ['wait', 'กำลังเปิด', 'go']];
-  if (s.state === 'stopping' && s.overdue) return [['kill', 'บังคับปิด', 'halt']];
+  if (s.state === 'stopping' && s.overdue && !guest) return [['kill', 'บังคับปิด', 'halt']];
   return s.state === 'stopping' ? [['wait', 'กำลังเซฟ', 'halt']] : [];
 }
 
@@ -241,7 +248,7 @@ function drawRoom(s) {
 const tabs = [...document.querySelectorAll('[role=tab]')];
 tabs.forEach((t, i) => {
   t.onclick = () => { room = t.id.slice(4); draw(); };
-  t.onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.click(); next.focus(); } };
+  t.onkeydown = e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step && !guest) { const next = tabs[(i + step + tabs.length) % tabs.length]; next.click(); next.focus(); } };
 });
 $('ram-room').onsubmit = async e => {
   e.preventDefault();

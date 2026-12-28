@@ -1,4 +1,4 @@
-"""Momo's one account: its password, its profile, and who is signed in."""
+"""The admin's account: its password, its profile, and who is signed in."""
 
 import hashlib
 import hmac
@@ -23,13 +23,45 @@ def _hash(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=2**26)
 
 
+def hashed(password: str) -> dict:
+    salt = secrets.token_bytes(16)
+    return {"salt": salt.hex(), "hash": _hash(password, salt).hex()}
+
+
+def matches(password: str, saved: dict | None) -> bool:
+    """Takes as long for an account that doesn't exist, so names can't be found by timing."""
+    saved = saved or {"salt": "00" * 16, "hash": "00"}
+    return hmac.compare_digest(_hash(password, bytes.fromhex(saved["salt"])), bytes.fromhex(saved["hash"]))
+
+
+class Tries:
+    """Slows guessing down, per address, over every account together."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.wrong: dict[str, tuple[int, float]] = {}
+
+    def check(self, ip: str) -> None:
+        count, since = self.wrong.get(ip, (0, 0.0))
+        if count and self.clock() - since >= LOCK_SECONDS:
+            del self.wrong[ip]
+        elif count >= MAX_TRIES:
+            raise TooManyTries
+
+    def note(self, ip: str, good: bool) -> None:
+        if good:
+            self.wrong.pop(ip, None)
+        else:
+            self.wrong[ip] = (self.wrong.get(ip, (0, 0.0))[0] + 1, self.clock())
+
+
 class Auth:
     def __init__(self, path: Path, clock=time.monotonic):
         self.path = path
         self.clock = clock
         self.saved = read_json(path)
         self.sessions: dict[str, float] = {}
-        self.tries: dict[str, tuple[int, float]] = {}
+        self.tries = Tries(clock)
 
     @property
     def is_set(self) -> bool:
@@ -40,23 +72,13 @@ class Auth:
         write_json(self.path, self.saved)
 
     def set_password(self, password: str) -> None:
-        salt = secrets.token_bytes(16)
-        self._save(salt=salt.hex(), hash=_hash(password, salt).hex())
+        self._save(**hashed(password))
         self.sessions.clear()
 
     def check(self, password: str, ip: str) -> bool:
-        count, since = self.tries.get(ip, (0, 0.0))
-        if count and self.clock() - since >= LOCK_SECONDS:
-            count = 0
-        if count >= MAX_TRIES:
-            raise TooManyTries
-        good = self.is_set and hmac.compare_digest(
-            _hash(password, bytes.fromhex(self.saved["salt"])), bytes.fromhex(self.saved["hash"])
-        )
-        if good:
-            self.tries.pop(ip, None)
-        else:
-            self.tries[ip] = (count + 1, self.clock())
+        self.tries.check(ip)
+        good = matches(password, self.saved)
+        self.tries.note(ip, good)
         return good
 
     def login(self, password: str, ip: str) -> str | None:

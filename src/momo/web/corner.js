@@ -3,7 +3,7 @@ import { burstFrom, play, working } from './motion.js';
 import { CAT } from './houses.js';
 
 const $ = id => document.getElementById(id);
-const DOT = { online: '#74c39e', ready: '#74c39e', joined: '#86bfdf', left: '#c9b3f5', stopped: '#e8bd68', overdue: '#e8bd68', crashed: '#d64560', failed: '#d64560' };
+const DOT = { online: '#74c39e', ready: '#74c39e', joined: '#86bfdf', left: '#c9b3f5', stopped: '#e8bd68', friend: '#c9b3f5', overdue: '#e8bd68', crashed: '#d64560', failed: '#d64560' };
 const FACES = {
   momo: ['Momo', '<use href="#block"/><circle cx="35" cy="52" r="5" fill="#45206f"/><circle cx="65" cy="52" r="5" fill="#45206f"/><path d="M43 63q7 8 14 0" fill="none" stroke="#45206f" stroke-width="4" stroke-linecap="round"/>'],
   kumo: ['Kumo', `<rect width="100" height="100" rx="20" fill="#c8b6f0"/>${CAT}`],
@@ -74,7 +74,40 @@ export function setup(call, { goTo, relogin }) {
   };
   $('others').onclick = e => doing(e.currentTarget, () => call('POST', '/account/logout-others').then(me), 'ให้เครื่องอื่นออกหมดแล้ว');
   $('logout').onclick = () => call('POST', '/logout').then(() => location.reload(), e => note(e.message));
-  return { load };
+  const guest = name => { $('me-pic').innerHTML = face('melly'); $('me-name').textContent = name; $('me').setAttribute('aria-label', `บัญชี Momo ของ ${name}`); };
+  people(call);
+  return { load, guest };
+}
+
+/** The admin's list of friends who may use Momo. */
+function people(call) {
+  const say = t => { $('people-note').textContent = t; };
+  const show = data => {
+    $('radmin-on').checked = data.radmin;
+    $('people-link').textContent = !data.radmin ? 'ตอนนี้ปิดอยู่ เข้าได้แค่คนในบ้าน'
+      : data.here ? `ให้เพื่อนเปิด http://${data.here}:${location.port || 80}/ เข้าได้เฉพาะเพื่อนที่ใส่ IP ไว้` : 'เครื่องนี้ยังไม่ได้เปิด Radmin VPN เพื่อนเลยยังเข้าไม่ได้';
+    $('people-list').replaceChildren(...data.people.map(p => {
+      const li = document.createElement('li'), text = document.createElement('span'), more = document.createElement('small'), out = document.createElement('button');
+      text.textContent = p.name; more.textContent = p.ip || 'เข้าได้เฉพาะในบ้าน';
+      text.append(more);
+      out.type = 'button'; out.className = 'btn small halt'; out.textContent = 'เอาออก'; out.setAttribute('aria-label', `เอา ${p.name} ออก`);
+      out.onclick = () => act(out, () => call('DELETE', `/users/${p.id}`), `${p.name} เข้าไม่ได้แล้ว`);
+      li.append(text, out);
+      return li;
+    }));
+  };
+  const act = (button, work, done) => { say(''); return working(button, () => work().then(data => { show(data); say(done); return true; }, e => { say(e.message); return false; })); };
+  const load = () => call('GET', '/users').then(show, e => say(e.message));
+  $('people').addEventListener('toggle', () => { say(''); if ($('people').open) load(); });
+  $('radmin-on').onchange = async e => {
+    const on = e.target.checked;
+    try { show(await call('PUT', '/users/radmin', { on })); say(on ? 'เปิดแล้ว' : 'ปิดแล้ว'); } catch (err) { e.target.checked = !on; say(err.message); }
+  };
+  $('people-form').onsubmit = async e => {
+    e.preventDefault();
+    const form = e.target, f = form.elements;
+    if (await act(e.submitter, () => call('POST', '/users', { name: f.name.value, password: f.password.value, ip: f.ip.value }), `เพิ่ม ${f.name.value} แล้ว ส่งชื่อกับรหัสให้เพื่อนได้เลย`)) form.reset();
+  };
 }
 
 export function drawBell(bell) {
