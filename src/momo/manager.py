@@ -7,6 +7,7 @@ import msvcrt
 import os
 import secrets
 import shutil
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,16 +15,18 @@ from pathlib import Path
 import httpx
 import psutil
 
-from . import java
+from . import backup, java
 from .config import read_json, write_json
 from .installer import Spec, install
 from .net import DownloadError
 from .notices import Notices
 from .pack import SAFE_FLAG, Found, PackError, SPARE, inspect
+from .rcon import RconError, rcon
 from .server import Server, ServerError
 
 log = logging.getLogger(__name__)
 STOP_WAIT = 120
+FLUSH_WAIT = 180
 
 
 class AlreadyRunning(Exception):
@@ -51,6 +54,9 @@ class Manager:
         self.servers: dict[str, Server] = {}
         self.installs: dict[str, dict] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self._closing = False
+        self.jobs: dict[str, dict] = {}  # copying or putting back a world, by server
+        self.trouble: dict[str, str] = {}  # why the last of those failed
         self.packs: dict[str, Path] = {}  # uploaded, waiting to become a server
 
     def argv(self, r: dict) -> list[str]:
@@ -67,8 +73,17 @@ class Manager:
         shutil.rmtree(self.home / "uploads", ignore_errors=True)
         for path in sorted((self.home / "servers").glob("*/momo.json")):
             try:
-                self._add(read_json(path)).adopt()
-            except (ValueError, KeyError, TypeError):
+                s = self._add(read_json(path))
+                adopted = s.adopt()
+                if not adopted:
+                    backup.mend(s)
+                    backup.tidy(s)
+                if (s.folder / "save-off").exists():  # Momo went down in the middle of a backup
+                    if adopted:
+                        self._tasks[f"save-on {s.id}"] = asyncio.create_task(self._save_on(s))
+                    else:
+                        (s.folder / "save-off").unlink()
+            except (ValueError, KeyError, TypeError, OSError):
                 log.exception("skipped unreadable server %s", path)
 
     def _add(self, record: dict) -> Server:
@@ -79,7 +94,7 @@ class Manager:
 
     def view(self) -> list[dict]:
         done = sorted(self.servers.values(), key=lambda s: s.record["created"])
-        return [s.view() for s in done] + list(self.installs.values())
+        return [s.view() | {"job": self.jobs.get(s.id), "trouble": self.trouble.get(s.id, "")} for s in done] + list(self.installs.values())
 
     def get(self, sid: str) -> Server:
         if sid not in self.servers:
@@ -219,6 +234,7 @@ class Manager:
         s = self.get(sid)
         if s.running:
             raise ServerError("ปิดเซิร์ฟก่อน แล้วค่อยลบ")
+        s.not_busy()
         if confirm != s.record["name"]:
             raise ServerError("ชื่อเซิร์ฟไม่ตรง")
         self._move(sid, "servers", "removed")
@@ -245,9 +261,157 @@ class Manager:
             raise ServerError("ชื่อเซิร์ฟไม่ตรง")
         self._move(sid, "removed", "staging")
         shutil.rmtree(self.home / "staging" / sid, ignore_errors=True)
+        shutil.rmtree(self.home / "backups" / sid, ignore_errors=True)
+
+    # --- copies of the world
+
+    def backups(self, sid: str) -> list[dict]:
+        self.get(sid)
+        return backup.listing(self.home / "backups" / sid)
+
+    def drop_backup(self, sid: str, bid: str) -> None:
+        s = self.get(sid)
+        s.not_busy()
+        try:
+            backup.find(self.home / "backups" / sid, bid).unlink()
+        except OSError as e:
+            raise ServerError("ลบไม่ได้ มีโปรแกรมอื่นใช้ไฟล์นี้อยู่") from e
+
+    def back_up(self, sid: str, drop: str | None = None) -> None:
+        """Starts a copy. `drop` names an old one to delete, only once the new one is safe."""
+        s = self.get(sid)
+        if s.state not in ("online", "offline", "crashed"):
+            raise ServerError("รอให้เซิร์ฟเปิดหรือปิดเสร็จก่อน แล้วค่อย backup")
+
+        async def work(progress):
+            await self._copy_world(s, "", progress)
+            if drop:
+                with contextlib.suppress(ServerError, OSError):
+                    backup.find(self.home / "backups" / sid, drop).unlink()
+            return f"backup {s.record['name']} เสร็จแล้ว"
+        self._job(s, " backup ", work)
+
+    def put_back(self, sid: str, bid: str) -> None:
+        s = self.get(sid)
+        if s.running:
+            raise ServerError("ปิดเซิร์ฟก่อน แล้วค่อยกู้คืนแมพ")
+        path = backup.find(self.home / "backups" / sid, bid)
+
+        async def work(progress):
+            if backup.worlds(s):
+                await self._copy_world(s, "before", lambda p: progress(p / 2))
+            await self._threaded(backup.unpack, s, path, progress=lambda p: progress(0.5 + p / 2))
+            backup.swap_in(s)
+            return f"กู้คืนแมพ {s.record['name']} แล้ว"
+        self._job(s, "กู้คืนแมพ", work)
+
+    def _job(self, s: Server, what: str, work) -> None:
+        s.not_busy()
+        s.busy = what
+        self.jobs[s.id] = {"what": what.strip(), "progress": 0.0}
+        self.trouble.pop(s.id, None)
+
+        def progress(p: float) -> None:
+            job = self.jobs.get(s.id)
+            if job and p - job["progress"] >= 0.01:
+                job["progress"] = round(p, 3)
+                self.on_change()
+
+        async def go():
+            try:
+                self.notices.add("ready", await work(progress), s.id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if not isinstance(e, ServerError):
+                    log.exception("%s failed", what)
+                self.trouble[s.id] = str(e) if isinstance(e, ServerError) else f"{what.strip()} ไม่สำเร็จ ดูรายละเอียดใน momo.log"
+                self.notices.add("failed", f"{what.strip()} {s.record['name']} ไม่สำเร็จ", s.id)
+            finally:
+                await self._mend(s)
+                s.busy = ""
+                self.jobs.pop(s.id, None)
+                self._tasks.pop(f"job {s.id}", None)
+                self.on_change()
+        self._tasks[f"job {s.id}"] = asyncio.create_task(go())
+        self.on_change()
+
+    async def _mend(self, s: Server) -> None:
+        """The server stays busy, and so can't start on a missing world, until this is done."""
+        while True:
+            try:
+                backup.mend(s)
+                break
+            except OSError:
+                log.warning("the old world of %s can't go back yet", s.id, exc_info=True)
+                self.trouble[s.id] = "มีโปรแกรมอื่นเปิดไฟล์แมพอยู่ ปิดก่อนนะ แล้ว Momo จะเอาแมพเดิมกลับที่ให้เอง"
+                self.on_change()
+                if self._closing:
+                    return  # done when Momo opens next time
+                await asyncio.sleep(1)
+        await asyncio.to_thread(backup.tidy, s)
+
+    async def _threaded(self, work, *args, progress, still=lambda: True) -> object:
+        """Runs file work in a thread, and has really stopped it before returning."""
+        loop, stop = asyncio.get_running_loop(), threading.Event()
+        task = asyncio.create_task(asyncio.to_thread(work, *args, stop, lambda p: loop.call_soon_threadsafe(progress, p)))
+        try:
+            while not (await asyncio.wait([task], timeout=0.3))[0]:
+                if not still():
+                    stop.set()
+            return task.result()
+        except asyncio.CancelledError:
+            stop.set()
+            with contextlib.suppress(Exception):
+                await task
+            raise
+
+    async def _copy_world(self, s: Server, label: str, progress) -> str:
+        home, hot, proc = self.home / "backups" / s.id, s.state == "online", s._proc
+        ask = lambda text, wait: rcon(s.record["rcon_port"], s.record["rcon_password"], text, wait)
+
+        def same() -> bool:
+            return s._proc is proc and (s.state == "online") is hot
+        try:
+            if hot:
+                (s.folder / "save-off").touch()
+                await ask("save-off", 30)
+                if "Saved the game" not in await ask("save-all flush", FLUSH_WAIT):
+                    raise ServerError("เซิร์ฟเซฟแมพไม่สำเร็จ เลยยังไม่ได้ backup")
+            bid = await self._threaded(backup.make, s, home, label, progress=progress, still=same)
+            if not same():
+                backup.find(home, bid).unlink()
+                raise backup.Stopped
+            return bid
+        except RconError as e:
+            raise ServerError("เซิร์ฟไม่ตอบตอนสั่งเซฟ เลยยังไม่ได้ backup") from e
+        except backup.Stopped as e:
+            raise ServerError("เซิร์ฟถูกปิดระหว่าง backup เลยไม่เก็บอันนี้ไว้ ลองใหม่อีกครั้ง") from e
+        finally:
+            if hot:
+                await asyncio.shield(self._save_on(s))
+
+    async def _save_on(self, s: Server) -> None:
+        """Saving must never stay off, so this keeps asking for as long as that server runs."""
+        warned = False
+        for tries in range(10**6):
+            if self._closing and tries >= 3:
+                return  # it is about to be told to stop, which saves; the mark stays in case it won't
+            if s.running and s.state != "stopping":
+                try:
+                    await rcon(s.record["rcon_port"], s.record["rcon_password"], "save-on", 10)
+                except RconError:
+                    if tries >= 3 and not warned:
+                        warned = True
+                        self.notices.add("failed", f"{s.record['name']} ยังไม่เปิดเซฟอัตโนมัติคืน พิมพ์ save-on ใน console", s.id)
+                    await asyncio.sleep(2)
+                    continue
+            break  # a server that stops saves everything and starts next time with saving on
+        (s.folder / "save-off").unlink(missing_ok=True)
 
     async def close(self) -> None:
         """Ask every server to save and stop. One that won't is left running, never killed."""
+        self._closing = True
         installs = list(self._tasks.values())
         for t in installs:
             t.cancel()

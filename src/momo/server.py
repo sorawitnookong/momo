@@ -62,6 +62,7 @@ class Server:
         self.record, self.folder, self.argv = record, folder, argv
         self.on_change, self.on_lines, self.on_event = on_change, on_lines, on_event
         self._quiet = False
+        self.busy = ""  # set while the world is being copied or put back
         self.state, self.reason = "offline", ""
         self.lines: deque[str] = deque(maxlen=500)
         self.players = {"online": 0, "max": 0}
@@ -98,6 +99,7 @@ class Server:
     def start(self) -> None:
         if self.running:
             raise ServerError("เซิร์ฟนี้เปิดอยู่แล้ว")
+        self.not_busy()
         for key in ("port", "rcon_port"):
             if not port_free(self.record[key]):
                 raise ServerError(f"port {self.record[key]} มีโปรแกรมอื่นใช้อยู่ ปิดตัวนั้นก่อนแล้วลองใหม่")
@@ -148,7 +150,12 @@ class Server:
         if not self._write("stop"):
             asyncio.create_task(self._stop_by_rcon())
 
+    def not_busy(self) -> None:
+        if self.busy:
+            raise ServerError(f"กำลัง{self.busy}อยู่ รอให้เสร็จก่อนนะ")
+
     async def restart(self) -> None:
+        self.not_busy()
         await self.stop()
         self._again = True
 

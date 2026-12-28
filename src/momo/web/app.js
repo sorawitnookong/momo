@@ -1,3 +1,4 @@
+import * as backupRoom from './backups.js';
 import * as corner from './corner.js';
 import * as fileRoom from './files.js';
 import { CAT, KINDS, house } from './houses.js';
@@ -31,6 +32,7 @@ async function call(method, path, body) {
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
 const openFiles = fileRoom.setup(call, notice);
+const drawBackups = backupRoom.setup(call, notice, ask);
 const { load: loadMe } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close() });
 const current = () => state.servers.find(s => s.id === selected);
 
@@ -153,6 +155,7 @@ function mood(s, host) {
 
 function actions(s) {
   if (s.state === 'failed') return [['dismiss', 'เอาออก', '']];
+  if (s.job && !['online', 'starting', 'stopping'].includes(s.state)) return [['wait', s.job.what === 'backup' ? 'กำลัง backup' : 'กำลังกู้คืน', '']];
   if (s.state === 'offline' || s.state === 'crashed') return [['start', 'เปิดเซิร์ฟ', 'go']];
   if (s.state === 'online') return [['restart', 'รีสตาร์ต', ''], ['stop', 'ปิดเซิร์ฟ', 'halt']];
   if (s.state === 'starting') return [['stop', 'ยกเลิก', ''], ['wait', 'กำลังเปิด', 'go']];
@@ -215,7 +218,7 @@ function draw() {
 }
 
 function drawRoom(s) {
-  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['files', 'file-room'], ['ram', 'ram-room'], ['care', 'care-room']]) {
+  for (const [name, box] of [['console', 'console'], ['mods', 'mods'], ['files', 'file-room'], ['ram', 'ram-room'], ['backup', 'backup-room'], ['care', 'care-room']]) {
     $(box).hidden = room !== name;
     $('tab-' + name).setAttribute('aria-selected', room === name);
     $('tab-' + name).tabIndex = room === name ? 0 : -1;
@@ -225,6 +228,7 @@ function drawRoom(s) {
   $('ram-room').querySelector('button').textContent = ['offline', 'crashed'].includes(s.state) ? 'บันทึก RAM' : 'ปิดเซิร์ฟก่อนถึงจะเปลี่ยนได้';
   $('remove').disabled = !['offline', 'crashed'].includes(s.state);
   $('remove').textContent = $('remove').disabled ? 'ปิดเซิร์ฟก่อนถึงจะลบได้' : 'ลบเซิร์ฟนี้';
+  if (room === 'backup') drawBackups(s, shownRoom !== s.id + room);
   const key = s.id + room;
   if (key === shownRoom) return;
   shownRoom = key;
@@ -259,6 +263,13 @@ async function run(button, act, id) {
     notice(e.message);
     draw();
   }
+}
+
+function ask({ title, text, yes }, then) {
+  $('ask-title').textContent = title; $('ask-text').textContent = text; $('ask-yes').textContent = yes;
+  $('ask').onclose = () => { if ($('ask').returnValue === 'yes') then().catch(e => notice(e.message)); };
+  $('ask').returnValue = 'no';
+  $('ask').showModal();
 }
 
 /** For what can't be taken back lightly: the name has to be typed. */
@@ -325,15 +336,8 @@ $('disk-panel').addEventListener('toggle', e => { if (e.newState === 'open') loa
 let closed = false;
 $('quit').onclick = () => {
   $('me-panel').hidePopover();
-  $('ask-title').textContent = 'ปิด Momo?';
-  $('ask-text').textContent = 'ทุกเซิร์ฟจะเซฟและปิดก่อน แล้ว Momo ค่อยปิด อยากใช้อีกให้เปิด Momo.exe';
-  $('ask-yes').textContent = 'เซฟแล้วปิด';
-  $('ask').returnValue = 'no';
-  $('ask').onclose = async () => {
-    if ($('ask').returnValue !== 'yes') return;
-    try { await call('POST', '/quit'); closed = true; notice('กำลังเซฟและปิด Momo ปิดแท็บนี้ได้เลย'); } catch (e) { notice(e.message); }
-  };
-  $('ask').showModal();
+  ask({ title: 'ปิด Momo?', text: 'ทุกเซิร์ฟจะเซฟและปิดก่อน แล้ว Momo ค่อยปิด อยากใช้อีกให้เปิด Momo.exe', yes: 'เซฟแล้วปิด' },
+    async () => { await call('POST', '/quit'); closed = true; notice('กำลังเซฟและปิด Momo ปิดแท็บนี้ได้เลย'); });
 };
 
 const FEW = 8;

@@ -104,6 +104,10 @@ class Kill(BaseModel):
     confirm: str
 
 
+class NewBackup(BaseModel):
+    drop: str | None = Field(None, max_length=40)
+
+
 class NewName(BaseModel):
     name: Name
 
@@ -339,6 +343,25 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         m.remove(sid, body.confirm)
         return {"ok": True}
 
+    @app.get("/api/servers/{sid}/backups")
+    def backups(sid: str, m: Manager = Depends(signed_in)):
+        return m.backups(sid)
+
+    @app.post("/api/servers/{sid}/backups")
+    async def back_up(sid: str, body: NewBackup, m: Manager = Depends(signed_in)):
+        m.back_up(sid, body.drop)
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/backups/{bid}/restore")
+    async def put_back(sid: str, bid: str, m: Manager = Depends(signed_in)):
+        m.put_back(sid, bid)
+        return {"ok": True}
+
+    @app.delete("/api/servers/{sid}/backups/{bid}")
+    async def drop_backup(sid: str, bid: str, m: Manager = Depends(signed_in)):
+        m.drop_backup(sid, bid)
+        return {"ok": True}
+
     @app.get("/api/removed")
     def removed(m: Manager = Depends(signed_in)):
         return m.removed()
@@ -423,10 +446,12 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
 
     @app.put("/api/servers/{sid}/file")
     async def save_file(sid: str, body: FileText, m: Manager = Depends(signed_in)):
+        m.get(sid).not_busy()
         return files.save(m.get(sid), body.path, body.text, body.stamp, body.force)
 
     @app.post("/api/servers/{sid}/file/undo")
     async def undo_file(sid: str, body: FileAt, m: Manager = Depends(signed_in)):
+        m.get(sid).not_busy()
         return files.undo(m.get(sid), body.path, body.stamp)
 
     @app.post("/api/servers/{sid}/folder")

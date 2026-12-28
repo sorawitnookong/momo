@@ -79,7 +79,7 @@
           <div class="head"><h2 id="name"></h2><span class="tag" id="tag"></span><span class="meta" id="meta"></span><div class="acts" id="acts"></div></div>
           <div class="build" id="build" hidden><p id="step"></p><progress id="bar" max="1"></progress></div>
           <div id="rooms">
-            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button><button role="tab" id="tab-care" aria-controls="care-room">จัดการ</button></div>
+            <div class="tabs" role="tablist"><button role="tab" id="tab-console" aria-controls="console">Console</button><button role="tab" id="tab-mods" aria-controls="mods">Mod</button><button role="tab" id="tab-files" aria-controls="file-room">ไฟล์</button><button role="tab" id="tab-ram" aria-controls="ram-room">RAM</button><button role="tab" id="tab-backup" aria-controls="backup-room">Backup</button><button role="tab" id="tab-care" aria-controls="care-room">จัดการ</button></div>
             <div id="console" role="tabpanel" aria-labelledby="tab-console">
               <div class="cave" id="log" tabindex="0" role="log" aria-label="Console"></div>
               <form id="command" class="command"><label class="sr" for="line">คำสั่ง</label><input id="line" placeholder="พิมพ์คำสั่ง เช่น say สวัสดี" maxlength="1000" autocomplete="off" spellcheck="false"><button class="btn">ส่ง</button></form>
@@ -110,6 +110,13 @@
               </div>
             </div>
             <form id="ram-room" role="tabpanel" aria-labelledby="tab-ram" hidden><div id="ram-edit"></div><div class="row"><button class="btn go">บันทึก RAM</button></div></form>
+            <div id="backup-room" role="tabpanel" aria-labelledby="tab-backup" hidden>
+              <div class="row"><button class="btn go" id="backup-go">Backup แมพตอนนี้</button></div>
+              <div id="backup-job" hidden><p id="backup-step" role="status"></p><progress id="backup-bar" max="1" aria-labelledby="backup-step"></progress></div>
+              <p class="error" id="backup-error" role="alert"></p>
+              <p class="hint" id="backup-hint"></p>
+              <ul class="shelf" id="backup-list"></ul>
+            </div>
             <div id="care-room" role="tabpanel" aria-labelledby="tab-care" hidden>
               <form id="rename-form"><label for="rename">ชื่อเซิร์ฟ</label><div class="command"><input id="rename" required maxlength="40" autocomplete="off"><button class="btn go">เปลี่ยนชื่อ</button></div></form>
               <div><h3>ลบเซิร์ฟ</h3><p>แมพและไฟล์ทั้งหมดจะย้ายไปเก็บไว้ก่อน กู้คืนได้จากหีบพื้นที่เก็บข้อมูล จนกว่าจะสั่งลบถาวร</p><button class="btn halt" id="remove"></button></div>

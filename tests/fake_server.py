@@ -32,7 +32,8 @@ class Rcon(socketserver.StreamRequestHandler):
             body = data[8:-2].decode()
             if kind == 3 and body != args["password"]:
                 rid = -1
-            reply = struct.pack("<ii", rid, 2) + b"\0\0"
+            text = b"Saved the game" if body == "save-all flush" and "mute" not in args else b""
+            reply = struct.pack("<ii", rid, 2) + text + b"\0\0"
             self.wfile.write(struct.pack("<i", len(reply)) + reply)
             self.wfile.flush()
             if kind == 2:

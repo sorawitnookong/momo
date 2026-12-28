@@ -1,4 +1,4 @@
-"""Remote console, used only when Momo has lost a server's own input."""
+"""Remote console, for when Momo has lost a server's own input or needs to hear the answer."""
 
 import asyncio
 import struct

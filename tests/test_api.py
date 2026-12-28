@@ -73,8 +73,10 @@ def test_everything_needs_a_login(app):
         assert c.post("/api/servers/x/folder").status_code == 401
         assert c.post("/api/packs", content=b"x").status_code == 401
         assert c.get("/api/removed").status_code == 401
+        assert c.get("/api/servers/x/backups").status_code == 401
+        assert c.delete("/api/servers/x/backups/y").status_code == 401
         assert c.put("/api/servers/x/name", json={}).status_code == 401
-        for path in ("servers/x/remove", "removed/x/restore", "removed/x/purge"):
+        for path in ("servers/x/backups", "servers/x/backups/y/restore", "servers/x/remove", "removed/x/restore", "removed/x/purge"):
             assert c.post("/api/" + path, json={}).status_code == 401, path
         assert c.delete("/api/packs/x").status_code == 401
         with pytest.raises(WebSocketDisconnect):
