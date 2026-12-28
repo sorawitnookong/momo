@@ -32,7 +32,7 @@ async function call(method, path, body) {
 
 function notice(text) { $('notice').textContent = text; $('notice').hidden = !text; if (text) play($('notice'), 'nudge'); }
 const openMods = modRoom.setup(call, notice);
-const openFiles = fileRoom.setup(call, notice);
+const drawFiles = fileRoom.setup(call, notice, () => role);
 const drawBackups = backupRoom.setup(call, notice, ask, () => role);
 const { load: loadMe, guest: showGuest, open: openAccount } = corner.setup(call, { goTo: id => { if (state.servers.some(s => s.id === id)) selected = id; show('home'); }, relogin: () => socket?.close(), ask });
 const current = () => state.servers.find(s => s.id === selected);
@@ -165,7 +165,7 @@ function mood(s, host) {
 
 function actions(s) {
   if (s.state === 'failed') return guest ? [] : [['dismiss', 'เอาออก', '']];
-  if (s.job && !['online', 'starting', 'stopping'].includes(s.state)) return [['wait', s.job.what === 'backup' ? 'กำลัง backup' : 'กำลังกู้คืน', '']];
+  if (s.job && !['online', 'starting', 'stopping'].includes(s.state)) return [['wait', s.job.what === 'backup' ? 'กำลัง backup' : `กำลัง${s.job.what}`, '']];
   if (s.state === 'offline' || s.state === 'crashed') return [['start', 'เปิดเซิร์ฟ', 'go']];
   if (s.state === 'online') return [['restart', 'รีสตาร์ต', ''], ['stop', 'ปิดเซิร์ฟ', 'halt']];
   if (s.state === 'starting') return [['stop', 'ยกเลิก', ''], ['wait', 'กำลังเปิด', 'go']];
@@ -240,11 +240,11 @@ function drawRoom(s) {
   $('remove').disabled = !['offline', 'crashed'].includes(s.state);
   $('remove').textContent = $('remove').disabled ? 'ปิดเซิร์ฟก่อนถึงจะลบได้' : 'ลบเซิร์ฟนี้';
   if (room === 'backup') drawBackups(s, shownRoom !== s.id + room);
+  if (room === 'files') drawFiles(s, shownRoom !== s.id + room);
   const key = s.id + room;
   if (key === shownRoom) return;
   shownRoom = key;
   if (room === 'mods') openMods(s.id);
-  if (room === 'files') openFiles(s.id);
   if (room === 'care') $('rename').value = s.name;
   if (room === 'ram') { editRam ??= ramPicker($('ram-edit'), state.host.ram_mb); editRam.set(s.ram_min_mb, s.ram_mb); }
   if (room === 'console') $('log').scrollTop = $('log').scrollHeight;

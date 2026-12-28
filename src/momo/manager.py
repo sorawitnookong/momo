@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import psutil
 
-from . import backup, java
+from . import backup, java, tree
 from .config import read_json, write_json
 from .installer import Spec, install
 from .net import DownloadError
@@ -57,6 +57,7 @@ class Manager:
         self._closing = False
         self.jobs: dict[str, dict] = {}  # copying or putting back a world, by server
         self.trouble: dict[str, str] = {}  # why the last of those failed
+        self.uploads: dict[str, tree.Upload] = {}  # files on their way into a server
         self.packs: dict[str, Path] = {}  # uploaded, waiting to become a server
 
     def argv(self, r: dict) -> list[str]:
@@ -74,6 +75,7 @@ class Manager:
         for path in sorted((self.home / "servers").glob("*/momo.json")):
             try:
                 s = self._add(read_json(path))
+                shutil.rmtree(s.folder / "incoming", ignore_errors=True)
                 adopted = s.adopt()
                 if not adopted:
                     backup.mend(s)
@@ -262,6 +264,52 @@ class Manager:
         self._move(sid, "removed", "staging")
         shutil.rmtree(self.home / "staging" / sid, ignore_errors=True)
         shutil.rmtree(self.home / "backups" / sid, ignore_errors=True)
+
+    # --- files on their way in
+
+    async def begin_upload(self, sid: str, listed: list[tuple[str, int]], clash: str) -> dict:
+        """The server is busy, and so can't start on half a world, until the batch is done or has gone quiet."""
+        s = self.get(sid)
+        tree.ready(s)
+        s.busy = "เตรียมรับไฟล์"
+        try:
+            wanted, there = await asyncio.to_thread(tree.plan, s, listed, clash)
+        finally:
+            s.busy = ""
+        if there and clash == "ask":
+            return {"clash": len(there), "some": there[:3]}
+        if not wanted:
+            return {"id": None, "paths": []}
+        try:
+            up = tree.Upload(s, wanted)
+        except OSError as e:
+            raise ServerError("เขียนไฟล์ไม่ได้ เช็กพื้นที่ว่างในเครื่อง") from e
+        paths = list(wanted)
+
+        async def work(progress):
+            try:
+                while not up.closed and not up.idle:
+                    progress(up.got / up.total)
+                    await asyncio.sleep(0.3)
+            finally:
+                left = len(up.wanted)
+                await asyncio.to_thread(up.close)
+                self.uploads.pop(up.id, None)
+            return f"อัปโหลดเข้า {s.record['name']} แล้ว {up.done} ไฟล์" + (f" อีก {left} ไฟล์ไม่ได้ใส่" if left else "")
+        self._job(s, "รับไฟล์", work)
+        self.uploads[up.id] = up
+        return {"id": up.id, "paths": paths}
+
+    def upload(self, sid: str, uid: str) -> tree.Upload:
+        up = self.uploads.get(uid)
+        if not up or up.s.id != sid:
+            raise ServerError("การอัปโหลดนี้จบไปแล้ว ลองใหม่อีกครั้ง")
+        return up
+
+    async def end_upload(self, sid: str, uid: str) -> None:
+        self.upload(sid, uid).closed = True
+        if job := self._tasks.get(f"job {sid}"):
+            await asyncio.wait([job], timeout=10)  # so the page can look at the files right away
 
     # --- copies of the world
 

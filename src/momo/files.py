@@ -61,7 +61,8 @@ def browse(s: Server, folder: str = "") -> dict:
                     found.append(_entry(path, e.stat().st_size))
     except OSError as e:
         raise ServerError("อ่านโฟลเดอร์นี้ไม่ได้ ลองใหม่อีกครั้ง") from e
-    return {"folder": folder, "folders": sorted(folders, key=str.lower), "files": sorted(found, key=lambda f: f["path"].lower())}
+    maps = [f for f in folders if (here / f / "level.dat").is_file()] if not folder else []
+    return {"folder": folder, "maps": maps, "folders": sorted(folders, key=str.lower), "files": sorted(found, key=lambda f: f["path"].lower())}
 
 
 def search(s: Server, words: str) -> dict:

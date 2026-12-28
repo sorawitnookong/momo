@@ -10,11 +10,11 @@ from typing import Annotated, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
-from . import __version__, catalog, files, mods, pack
+from . import __version__, catalog, files, mods, pack, tree
 from .access import AccessMiddleware, is_loopback, is_radmin
 from .auth import AVATARS, Auth, TooManyTries, matches
 from .installer import Spec
@@ -108,6 +108,23 @@ class FileAt(BaseModel):
 class FileText(FileAt):
     text: str = Field(max_length=files.MAX_BYTES)
     force: bool = False
+
+
+class Where(BaseModel):
+    path: str = Field(min_length=1, max_length=400)
+
+
+class NewFile(Where):
+    folder: bool = False
+
+
+class Move(Where):
+    to: str = Field(min_length=1, max_length=400)
+
+
+class NewUpload(BaseModel):
+    files: list[tuple[Annotated[str, Field(max_length=400)], Annotated[int, Field(ge=0)]]]
+    clash: Literal["ask", "replace", "skip"] = "ask"
 
 
 class Kill(BaseModel):
@@ -575,7 +592,7 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
 
     @app.get("/api/servers/{sid}/files")
     def browse_files(sid: str, folder: str = "", m: Manager = Depends(helping)):
-        return files.browse(m.get(sid), folder)
+        return files.browse(m.get(sid), folder) | {"world": tree.level(m.get(sid))}
 
     @app.get("/api/servers/{sid}/files/search")
     def search_files(sid: str, words: str, m: Manager = Depends(helping)):
@@ -599,6 +616,70 @@ def create_app(home: Path, client: httpx.AsyncClient | None = None) -> FastAPI:
         undone = files.undo(g.m.get(sid), body.path, body.stamp)
         g.note(sid, f"ย้อน {body.path} ใน ")
         return undone
+
+    # These change files, so they stay on the loop: nothing can start the server halfway through.
+    @app.post("/api/servers/{sid}/files/new")
+    async def new_file(sid: str, body: NewFile, g: Guest = Depends(helper)):
+        tree.make(g.m.get(sid), body.path, body.folder)
+        g.note(sid, f"สร้าง {body.path} ใน ")
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/files/move")
+    async def move_file(sid: str, body: Move, g: Guest = Depends(helper)):
+        tree.move(g.m.get(sid), body.path, body.to)
+        g.note(sid, f"ย้าย {body.path} ไป {body.to} ใน ")
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/files/delete")
+    async def delete_file(sid: str, body: Where, g: Guest = Depends(helper)):
+        tree.delete(g.m.get(sid), body.path)
+        g.note(sid, f"ลบ {body.path} ใน ")
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/files/world")
+    async def use_world(sid: str, body: Where, g: Guest = Depends(helper)):
+        tree.use_world(g.m.get(sid), body.path)
+        g.note(sid, f"เปลี่ยนแมพเป็น {body.path} ใน ")
+        return {"ok": True}
+
+    @app.get("/api/servers/{sid}/files/download")
+    def download_file(sid: str, path: str, m: Manager = Depends(helping)):
+        found = tree.download(m.get(sid), path)
+        if isinstance(found, str):
+            return PlainTextResponse(found, headers={"Content-Disposition": f'attachment; filename="{files.PROPERTIES}"'})
+        return FileResponse(found, media_type="application/octet-stream", filename=found.name)
+
+    @app.get("/api/servers/{sid}/trash")
+    def list_trash(sid: str, m: Manager = Depends(helping)):
+        return tree.trash(m.get(sid))
+
+    @app.post("/api/servers/{sid}/trash/{tid}/restore")
+    async def restore_file(sid: str, tid: str, g: Guest = Depends(helper)):
+        tree.restore(g.m.get(sid), tid)
+        g.note(sid, "กู้คืนไฟล์จากถังขยะใน ")
+        return {"ok": True}
+
+    @app.delete("/api/servers/{sid}/trash/{tid}")
+    def purge_file(sid: str, tid: str, m: Manager = Depends(signed_in)):
+        tree.purge(m.get(sid), tid)
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/uploads")
+    async def begin_upload(sid: str, body: NewUpload, g: Guest = Depends(helper)):
+        begun = await g.m.begin_upload(sid, body.files, body.clash)
+        if begun.get("id"):
+            g.note(sid, f"อัปโหลด {len(begun['paths'])} ไฟล์เข้า ")
+        return begun
+
+    @app.put("/api/servers/{sid}/uploads/{uid}")
+    async def upload_file(sid: str, uid: str, path: str, request: Request, m: Manager = Depends(helping)):
+        await m.upload(sid, uid).put(path, request.stream())
+        return {"ok": True}
+
+    @app.post("/api/servers/{sid}/uploads/{uid}/done")
+    async def end_upload(sid: str, uid: str, m: Manager = Depends(helping)):
+        await m.end_upload(sid, uid)
+        return {"ok": True}
 
     @app.post("/api/servers/{sid}/folder")
     async def open_folder(sid: str, request: Request, m: Manager = Depends(signed_in)):

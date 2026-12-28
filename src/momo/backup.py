@@ -16,9 +16,10 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from . import files, props
+from . import files
 from .config import read_json, write_json
 from .server import Server, ServerError
+from .tree import level
 
 log = logging.getLogger(__name__)
 SPARE = 1 << 30
@@ -28,14 +29,6 @@ ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 
 class Stopped(Exception):
     """Asked to give up halfway."""
-
-
-def level(s: Server) -> str:
-    try:
-        text = files._text(files.PROPERTIES, (s.folder / "files" / files.PROPERTIES).read_bytes())
-    except (OSError, ServerError):
-        text = ""
-    return props.value(text, "level-name") or "world"
 
 
 def worlds(s: Server) -> list[str]:

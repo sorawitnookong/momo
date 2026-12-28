@@ -64,7 +64,8 @@ def test_the_admin_can_never_come_in_over_radmin(app, admin):  # noqa: F811
 MAY = {"POST " + x for x in ("start", "stop", "restart", "backups")} | {"GET backups"}
 HELP = MAY | {"GET log", "POST command", "PUT ram", "POST backups/{bid}/restore", "GET mods", "PUT mods/{name}",
               "POST mods/{name}/toggle", "DELETE mods/{name}", "GET files", "GET files/search", "GET file", "PUT file",
-              "POST file/undo"}
+              "POST file/undo", "POST files/new", "POST files/move", "POST files/delete", "POST files/world", "GET files/download",
+              "GET trash", "POST trash/{tid}/restore", "POST uploads", "PUT uploads/{uid}", "POST uploads/{uid}/done"}
 BUILD = {"GET /api/versions", "GET /api/builds", "POST /api/packs", "DELETE /api/packs/{pid}", "POST /api/servers",
          "DELETE /api/servers/{sid}"}
 

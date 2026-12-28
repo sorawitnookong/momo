@@ -92,15 +92,17 @@
             </div>
             <div id="file-room" role="tabpanel" aria-labelledby="tab-files" hidden>
               <div class="cabinet" id="cabinet">
-                <div class="drawer">
+                <div class="drawer" id="drawer">
+                  <div class="tools"><button class="btn small go" id="add-files">อัปโหลดไฟล์</button><button class="btn small go" id="add-folder">อัปโหลดโฟลเดอร์</button><button class="btn small" id="new-file">สร้างไฟล์</button><button class="btn small" id="new-folder">สร้างโฟลเดอร์</button><button class="btn small" id="show-bin">ถังขยะ</button><button class="btn small boss" id="open-folder" hidden>เปิดใน Windows</button></div>
+                  <input type="file" id="up-files" multiple hidden><input type="file" id="up-folder" webkitdirectory hidden>
+                  <p class="hint" id="file-hint"></p>
+                  <div id="up-job" hidden><p id="up-text" role="status"></p><progress id="up-bar" max="1" value="0" aria-labelledby="up-text"></progress><button class="btn small" id="up-stop">หยุด</button></div>
                   <label class="sr" for="file-search">ค้นหาไฟล์</label><input id="file-search" type="search" placeholder="ค้นหาทุกโฟลเดอร์" autocomplete="off" spellcheck="false">
                   <nav class="trail" id="trail" aria-label="โฟลเดอร์ที่เปิดอยู่"></nav>
                   <p class="hint" id="file-count" role="status"></p>
                   <ul class="paths" id="paths"></ul>
-                  <button class="btn small boss" id="open-folder" hidden>เปิดโฟลเดอร์</button>
                 </div>
                 <div class="desk">
-                  <p id="file-none" class="hint">เลือกไฟล์ที่อยากแก้</p>
                   <div id="file-open" hidden>
                     <div class="file-head"><button class="btn small" id="file-back">กลับไปที่โฟลเดอร์</button><b id="file-name"></b></div>
                     <textarea class="cave" id="file-text" aria-labelledby="file-name" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
@@ -168,6 +170,10 @@
 <div popover id="bell-panel" class="panel" aria-label="การแจ้งเตือน"><div class="panel-head"><h2>แจ้งเตือน</h2><button class="btn small" id="bell-clear">ล้างทั้งหมด</button></div><ul class="news" id="news"></ul></div>
 <div popover id="disk-panel" class="panel" aria-label="พื้นที่เก็บข้อมูล"><h2>พื้นที่เก็บข้อมูล</h2><ul class="drives" id="drives"></ul><section id="kept" hidden><h2>เซิร์ฟที่ลบไว้</h2><ul class="shelf" id="kept-list"></ul></section></div>
 <dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><div class="row"><button class="btn" value="no">ยกเลิก</button><button class="btn halt" value="yes" id="ask-yes"></button></div></form></dialog>
+<dialog id="name-ask"><form method="dialog"><label><b id="name-title"></b><input id="name-new" maxlength="200" autocomplete="off" spellcheck="false"></label><div class="row"><button class="btn go" value="yes" id="name-yes"></button><button class="btn" value="no">ยกเลิก</button></div></form></dialog>
+<dialog id="clash"><form method="dialog"><h2 id="clash-title"></h2><p id="clash-text"></p><div class="row"><button class="btn" value="no">ยกเลิก</button><button class="btn" value="skip">ข้ามอันที่ซ้ำ</button><button class="btn halt" value="replace">แทนที่</button></div></form></dialog>
+<dialog id="bin"><form method="dialog"><h2>ถังขยะ</h2><p class="hint" id="bin-hint"></p><ul class="shelf" id="bin-list"></ul><div class="row"><button class="btn">ปิด</button></div></form></dialog>
+<div id="file-menu" class="file-menu" popover role="menu" aria-label="จัดการไฟล์"></div>
 <dialog id="kill"><form method="dialog"><h2 id="kill-title"></h2><p id="kill-text"></p><label>พิมพ์ชื่อเซิร์ฟ <b id="kill-name"></b> เพื่อยืนยัน<input id="kill-confirm" autocomplete="off"></label><div class="row"><button class="btn" value="no" id="kill-no"></button><button class="btn halt" value="yes" id="kill-yes" disabled></button></div></form></dialog>
 <script type="module" src="app.js"></script>
 </body>
